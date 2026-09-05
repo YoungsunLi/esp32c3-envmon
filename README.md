@@ -29,14 +29,20 @@ I2C 总线 100 kHz：
 - `components/sensors/`：传感器驱动，对外头文件在 `include/`，`sensirion.c` 是两颗 Sensirion 芯片共用的帧解析。
 - `components/ble_adv/`：NimBLE 广播，只启用 broadcaster 角色。
 
-## 构建与烧写
+## 命令
 
-激活 ESP-IDF 环境后：
+先激活 ESP-IDF 环境（Windows 上是 `. C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1`）。
 
-```
-idf.py build
-idf.py -p <PORT> flash monitor
-```
+| 命令 | 用途 |
+|---|---|
+| `idf.py build` | 编译 |
+| `idf.py -p <PORT> flash monitor` | 烧写并看串口 |
+| `idf.py set-target esp32c3` | 改过 `sdkconfig.defaults` 后重新生成 `sdkconfig`，旧文件存为 `sdkconfig.old` |
+| `idf.py menuconfig` | 临时改配置，只改本地 `sdkconfig`，不入库 |
+
+`sdkconfig` 由 `sdkconfig.defaults` 生成，已有的 `sdkconfig` 会压住新默认值，所以改 defaults 后必须重新生成。
+
+## 运行
 
 串口每秒打印一行读数，SCD30 每 2 s 才出新值，没有有效值时显示 `nan`：
 
