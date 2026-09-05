@@ -1,14 +1,19 @@
-// 装配层：建 I2C 总线、初始化传感器、周期读取并打印。接线和地址见 README。
+// 装配层：启动各输出，然后在主任务里循环读传感器写进 readings。接线和地址见 README。
+#include <math.h>
+
+#include "ble_adv.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs_flash.h"
+#include "readings.h"
 #include "scd30.h"
 #include "sht4x.h"
 
 static const char *TAG = "envmon";
 
-void app_main(void)
+static void sensor_loop(void)
 {
     i2c_master_bus_config_t bus_cfg = {
         .i2c_port = I2C_NUM_0,
@@ -30,22 +35,30 @@ void app_main(void)
         scd30 = NULL;
     }
 
+    readings_t r = {NAN, NAN, NAN};
     while (true) {
-        float temp, rh, co2;
-        err = sht4x_measure(sht4x, &temp, &rh);
-        if (err == ESP_OK) {
-            ESP_LOGI(TAG, "SHT41 %.2f C %.1f %%RH", temp, rh);
-        } else {
+        err = sht4x_measure(sht4x, &r.temp_c, &r.rh);
+        if (err != ESP_OK) {
             ESP_LOGW(TAG, "SHT41 read failed: %s", esp_err_to_name(err));
+            r.temp_c = r.rh = NAN;
         }
         if (scd30 != NULL) {
-            err = scd30_read(scd30, &co2, &temp, &rh);
-            if (err == ESP_OK) {
-                ESP_LOGI(TAG, "SCD30 %.0f ppm %.2f C %.1f %%RH", co2, temp, rh);
-            } else if (err != ESP_ERR_NOT_FINISHED) {
+            float unused_t, unused_rh; // 温湿度以 SHT41 为准
+            err = scd30_read(scd30, &r.co2_ppm, &unused_t, &unused_rh);
+            if (err != ESP_OK && err != ESP_ERR_NOT_FINISHED) { // 没新数据时沿用上一次的 CO2
                 ESP_LOGW(TAG, "SCD30 read failed: %s", esp_err_to_name(err));
+                r.co2_ppm = NAN;
             }
         }
+        readings_set(&r);
+        ESP_LOGI(TAG, "%.2f C %.1f %%RH %.0f ppm", r.temp_c, r.rh, r.co2_ppm);
         vTaskDelay(pdMS_TO_TICKS(1000)); // 比 SCD30 的 2 s 测量间隔快，由 data-ready 把关，不会漏帧
     }
+}
+
+void app_main(void)
+{
+    ESP_ERROR_CHECK(nvs_flash_init()); // 射频校准数据存在 NVS，BLE/WiFi 启动前必须就绪
+    ble_adv_start();
+    sensor_loop();
 }
