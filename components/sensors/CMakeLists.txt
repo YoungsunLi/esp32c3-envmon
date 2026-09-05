@@ -1,0 +1,3 @@
+idf_component_register(SRCS "sensirion.c" "sht4x.c" "scd30.c"
+                    INCLUDE_DIRS "include"
+                    REQUIRES esp_driver_i2c)
