@@ -1,0 +1,20 @@
+menu "envmon"
+
+    config ENVMON_DEVICE_NAME
+        string "Device name"
+        default "envmon"
+        help
+            Used as BLE advertising name, DHCP hostname and mDNS host (<name>.local).
+            At most 15 characters so it fits in the BLE advertisement.
+
+    config ENVMON_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            Leave empty to keep Wi-Fi off. Stored only in the local sdkconfig.
+
+    config ENVMON_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+
+endmenu

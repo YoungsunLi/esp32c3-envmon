@@ -22,12 +22,17 @@ I2C 总线 100 kHz：
 
 设备名 `envmon`，以 [BTHome v2](https://bthome.io/format/) 明文格式每秒广播一次温度、湿度、CO2，不可连接。Home Assistant 的 BTHome 集成会自动发现；缺失的值不会出现在广播里。
 
+## Wi-Fi
+
+STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在本地 `sdkconfig`；SSID 留空则 Wi-Fi 不启动。掉线自动重连。主机名和 mDNS 名都是设备名，默认 `envmon`，可用 `envmon.local` 访问。
+
 ## 代码结构
 
 - `main/`：装配层，启动各输出，循环读传感器写进 readings。
 - `components/readings/`：最新一组读数，传感器写、各输出读，输出方不依赖具体传感器。
 - `components/sensors/`：传感器驱动，对外头文件在 `include/`，`sensirion.c` 是两颗 Sensirion 芯片共用的帧解析。
 - `components/ble_adv/`：NimBLE 广播，只启用 broadcaster 角色。
+- `components/wifi/`：Wi-Fi STA 连接与 mDNS，mDNS 是 `espressif/mdns` 管理组件，版本锁在 `dependencies.lock`。
 
 ## 命令
 
@@ -38,7 +43,7 @@ I2C 总线 100 kHz：
 | `idf.py build` | 编译 |
 | `idf.py -p <PORT> flash monitor` | 烧写并看串口 |
 | `idf.py set-target esp32c3` | 改过 `sdkconfig.defaults` 后重新生成 `sdkconfig`，旧文件存为 `sdkconfig.old` |
-| `idf.py menuconfig` | 临时改配置，只改本地 `sdkconfig`，不入库 |
+| `idf.py menuconfig` | 填 Wi-Fi 凭据、改设备名（`envmon` 菜单），或临时改配置；只改本地 `sdkconfig`，不入库 |
 
 `sdkconfig` 由 `sdkconfig.defaults` 生成，已有的 `sdkconfig` 会压住新默认值，所以改 defaults 后必须重新生成。
 

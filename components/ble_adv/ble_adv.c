@@ -9,6 +9,7 @@
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "readings.h"
+#include "sdkconfig.h"
 
 static const char *TAG = "ble_adv";
 
@@ -21,7 +22,8 @@ static const char *TAG = "ble_adv";
 
 #define REFRESH_MS 1000
 
-static const char NAME[] = "envmon";
+// 服务数据最多 14 字节，名字 AD 结构只剩 17 字节
+_Static_assert(sizeof CONFIG_ENVMON_DEVICE_NAME - 1 <= 15, "device name too long for BLE advertisement");
 static struct ble_npl_callout refresh;
 
 // 写入一个"对象 id + 16 位小端值"，值缺失时不写
@@ -50,8 +52,8 @@ static void update_adv_data(void)
     struct ble_hs_adv_fields fields = {
         .svc_data_uuid16 = svc,
         .svc_data_uuid16_len = len,
-        .name = (const uint8_t *)NAME,
-        .name_len = sizeof NAME - 1,
+        .name = (const uint8_t *)CONFIG_ENVMON_DEVICE_NAME,
+        .name_len = sizeof CONFIG_ENVMON_DEVICE_NAME - 1,
         .name_is_complete = 1,
     };
     int rc = ble_gap_adv_set_fields(&fields); // 广播进行中也可以直接换数据

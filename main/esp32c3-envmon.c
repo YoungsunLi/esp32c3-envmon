@@ -1,4 +1,4 @@
-// 装配层：启动各输出，然后在主任务里循环读传感器写进 readings。接线和地址见 README。
+// 装配层：启动 BLE、Wi-Fi，然后在主任务里循环读传感器写进 readings。接线和地址见 README。
 #include <math.h>
 
 #include "ble_adv.h"
@@ -10,6 +10,7 @@
 #include "readings.h"
 #include "scd30.h"
 #include "sht4x.h"
+#include "wifi.h"
 
 static const char *TAG = "envmon";
 
@@ -60,5 +61,6 @@ void app_main(void)
 {
     ESP_ERROR_CHECK(nvs_flash_init()); // 射频校准数据存在 NVS，BLE/WiFi 启动前必须就绪
     ble_adv_start();
+    wifi_start();
     sensor_loop();
 }
