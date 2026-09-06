@@ -16,6 +16,7 @@ static const char *TAG = "sensors";
 
 static SemaphoreHandle_t lock;
 static i2c_master_dev_handle_t sht4x, scd30; // scd30 为 NULL 表示没接
+static TickType_t sht4x_settle_until; // 加热后温湿度偏高约一分钟，期间不发布
 
 #define LOCKED(expr) ({ xSemaphoreTake(lock, portMAX_DELAY); esp_err_t err_ = (expr); xSemaphoreGive(lock); err_; })
 
@@ -27,6 +28,8 @@ static void task(void *arg)
         esp_err_t err = sht4x_measure(sht4x, &r.temp_c, &r.rh);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "SHT41 read failed: %s", esp_err_to_name(err));
+        }
+        if (err != ESP_OK || (int32_t)(sht4x_settle_until - xTaskGetTickCount()) > 0) {
             r.temp_c = r.rh = NAN;
         }
         if (scd30 != NULL) {
@@ -100,5 +103,9 @@ esp_err_t sensors_scd30_frc(uint16_t ppm)
 
 esp_err_t sensors_sht4x_heat(void)
 {
-    return LOCKED(sht4x_heat(sht4x));
+    esp_err_t err = LOCKED(sht4x_heat(sht4x));
+    if (err == ESP_OK) {
+        sht4x_settle_until = xTaskGetTickCount() + pdMS_TO_TICKS(60000);
+    }
+    return err;
 }

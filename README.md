@@ -28,7 +28,7 @@ STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在
 
 ## 网页
 
-浏览器打开 `http://envmon.local/`（或设备 IP）：读数与趋势、传感器设置、固件更新、网络状态，手机和电脑都可用。页面是单个 HTML 嵌在固件里，不依赖外网；数字字体是 Barlow Semi Condensed 的子集（OFL，许可见 `components/webui/www/OFL-Barlow.txt`），屏幕将来用同一字体。
+浏览器打开 `http://envmon.local/`（或设备 IP）：读数（含露点和近 24 小时极值）与趋势、传感器设置、固件更新、网络状态，手机和电脑都可用。页面是单个 HTML 嵌在固件里，不依赖外网；数字字体是 Barlow Semi Condensed 的子集（OFL，许可见 `components/webui/www/OFL-Barlow.txt`），屏幕将来用同一字体。
 
 ## HTTP 接口
 
@@ -44,7 +44,7 @@ STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在
 {"t0":1757116800,"step":288.0,"co2":[851,…],"temp":[27.84,…],"rh":[60.8,…]}
 ```
 
-`GET /api/status` 返回版本、编译时间、运行分区、运行秒数、空闲堆、已存历史天数、设备时间与来源（`sntp` / `browser` / `null`）、SSID、IP、RSSI。
+`GET /api/status` 返回设备名、版本、编译时间、运行分区、运行秒数、空闲堆、已存历史天数、设备时间与来源（`sntp` / `browser` / `null`）、SSID、IP、RSSI。
 
 `POST /api/time` 请求体为 Unix 秒数，没有外网时由浏览器校时。
 
@@ -58,7 +58,7 @@ STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在
 
 `POST /api/scd30/frc` 请求体 `{"ppm":420}`，以当前读数为该浓度做强制校准，会覆盖自动校准学到的参数。
 
-`POST /api/sht4x/heat` 给 SHT41 加热 1 秒恢复湿度精度，期间读数暂停。
+`POST /api/sht4x/heat` 给 SHT41 加热 1 秒恢复湿度精度；之后一分钟温湿度为 `null`，传感器还热着。
 
 `POST /api/ota` 请求体为固件镜像，写入后重启。新固件连上 Wi-Fi 才确认有效，否则下次复位回滚到旧版：
 
@@ -101,7 +101,7 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 串口每秒打印一行读数，SCD30 每 2 s 才出新值，没有有效值时显示 `nan`：
 
 ```
-I (1217) envmon: 27.92 C 61.6 %RH 1013 ppm
+I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 ```
 
 启动时 NimBLE 会打一条 `Failed to persist local IRK`：没有配置密钥存储，纯广播用不到，可忽略。

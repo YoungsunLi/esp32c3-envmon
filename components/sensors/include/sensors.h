@@ -20,5 +20,5 @@ esp_err_t sensors_scd30_get(scd30_settings_t *out);
 esp_err_t sensors_scd30_set_asc(bool on);
 esp_err_t sensors_scd30_set_altitude(uint16_t meters);
 esp_err_t sensors_scd30_frc(uint16_t ppm);
-// 阻塞约 1.1 s，期间周期读取暂停
+// 阻塞约 1.1 s；之后一分钟温湿度发布为 NAN，因为传感器还热着
 esp_err_t sensors_sht4x_heat(void);

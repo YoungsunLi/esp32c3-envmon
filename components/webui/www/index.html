@@ -239,7 +239,7 @@
       <h2>湿度传感器 · SHT41</h2>
       <div class="row">
         <div class="main"><b>除湿加热</b><div class="ctl"><button class="btn" id="heat">加热 1 秒</button></div></div>
-        <p class="desc">结露或长期高湿后用，加热 1 秒恢复湿度精度，之后几十秒读数偏高。</p>
+        <p class="desc">结露或长期高湿后用，加热 1 秒恢复湿度精度；之后一分钟传感器还热着，温湿度不显示。</p>
       </div>
     </div>
   </section>
@@ -403,8 +403,12 @@
     }
     setNum($('temp'), r.temp_c, 1);
     setNum($('rh'), r.rh, 0);
-    if (r.temp_c != null) { show($('ttile'), $('tstate'), tempState(r.temp_c)); const [tlo, thi] = tempTrack(); $('tmark').style.left = pct(r.temp_c, tlo, thi); }
-    if (r.rh != null) { show($('htile'), $('hstate'), rhState(r.rh)); $('hmark').style.left = pct(r.rh, 0, 100); }
+    // 温湿度缺失（传感器故障或加热后一分钟内）时状态词也清掉
+    const [tlo, thi] = tempTrack();
+    show($('ttile'), $('tstate'), r.temp_c == null ? ['—', C.muted] : tempState(r.temp_c));
+    if (r.temp_c != null) $('tmark').style.left = pct(r.temp_c, tlo, thi);
+    show($('htile'), $('hstate'), r.rh == null ? ['—', C.muted] : rhState(r.rh));
+    if (r.rh != null) $('hmark').style.left = pct(r.rh, 0, 100);
     // 露点：Magnus 公式；和气温差 3 °C 以内，冷表面会结露
     const has = r.temp_c != null && r.rh != null;
     const g = has ? Math.log(r.rh / 100) + 17.62 * r.temp_c / (243.12 + r.temp_c) : 0;
@@ -460,8 +464,10 @@
     let h;
     try { h = await getJSON('/api/history?range=1d'); } catch (e) { return; }
     [['co2', 0], ['temp', 1], ['rh', 0]].forEach(([k, d]) => {
-      const vs = h[k].filter((v) => v != null);
-      $(k + 'ext').textContent = vs.length ? '24h ' + Math.min(...vs).toFixed(d) + '–' + Math.max(...vs).toFixed(d) : '';
+      const first = h[k].findIndex((v) => v != null), vs = h[k].filter((v) => v != null);
+      // 开机不足一天时按实际覆盖的小时数标，不冒充 24h
+      const hours = Math.round((h[k].length - first) * h.step / 3600);
+      $(k + 'ext').textContent = vs.length ? (hours >= 23 ? '24h ' : hours + 'h ') + Math.min(...vs).toFixed(d) + '–' + Math.max(...vs).toFixed(d) : '';
     });
   }
 
@@ -591,7 +597,7 @@
   });
   $('heat').addEventListener('click', async () => {
     $('heat').disabled = true; $('heat').textContent = '加热中…';
-    try { await request('/api/sht4x/heat', ''); toast('加热完成，读数几十秒后恢复正常'); } catch (e) { toast('加热失败：' + e.message); }
+    try { await request('/api/sht4x/heat', ''); toast('加热完成，一分钟后恢复温湿度'); } catch (e) { toast('加热失败：' + e.message); }
     $('heat').disabled = false; $('heat').textContent = '加热 1 秒';
   });
 
