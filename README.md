@@ -24,11 +24,15 @@ I2C 总线 100 kHz：
 
 ## Wi-Fi
 
-STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在本地 `sdkconfig`；SSID 留空则 Wi-Fi 不启动。掉线自动重连。主机名和 mDNS 名都是设备名，默认 `envmon`，可用 `envmon.local` 访问。
+最多保存 5 个网络，存在设备 NVS 里，在网页的网络页管理。开机和掉线时先扫描，在附近能搜到的已保存网络里按信号从强到弱依次试，扫不到的（隐藏网络）最后盲试；一个都连不上就开热点 `envmon-setup`（开放网络），手机连上后打开 `http://192.168.4.1/` 就是同一个页面，每 30 秒再试一轮，连上后 10 秒关掉热点。网页上"保存并连接"或"连接"会立即尝试那个网络，连不上退回按信号强度选。
+
+`idf.py menuconfig` 的 `envmon` 菜单里的 Wi-Fi 凭据只是种子：开机时列表为空才会填进去，之后改动都在网页上。留空则首次开机直接开热点。
+
+主机名、mDNS 名和热点名都由设备名派生，默认 `envmon`：局域网里用 `envmon.local` 访问，热点叫 `envmon-setup`。
 
 ## 网页
 
-浏览器打开 `http://envmon.local/`（或设备 IP）：读数（含露点和近 24 小时极值）与趋势、传感器设置、固件更新、网络状态，手机和电脑都可用。页面是单个 HTML 嵌在固件里，不依赖外网；数字字体是 Barlow Semi Condensed 的子集（OFL，许可见 `components/webui/www/OFL-Barlow.txt`），屏幕将来用同一字体。
+浏览器打开 `http://envmon.local/`（或设备 IP）：读数（含露点和近 24 小时极值）与趋势、传感器设置、固件更新、网络管理，手机和电脑都可用。页面是单个 HTML 嵌在固件里，不依赖外网；数字字体是 Barlow Semi Condensed 的子集（OFL，许可见 `components/webui/www/OFL-Barlow.txt`），屏幕将来用同一字体。
 
 ## HTTP 接口
 
@@ -44,7 +48,7 @@ STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在
 {"t0":1757116800,"step":288.0,"co2":[851,…],"temp":[27.84,…],"rh":[60.8,…]}
 ```
 
-`GET /api/status` 返回设备名、版本、编译时间、运行分区、运行秒数、空闲堆、已存历史天数、设备时间与来源（`sntp` / `browser` / `null`）、SSID、IP、RSSI。
+`GET /api/status` 返回设备名、版本、编译时间、运行分区、运行秒数、空闲堆、已存历史天数、设备时间与来源（`sntp` / `browser` / `null`）、SSID、IP、RSSI（没连上时三项为 `null`）、热点是否开着（`ap`）。
 
 `POST /api/time` 请求体为 Unix 秒数，没有外网时由浏览器校时。
 
@@ -59,6 +63,20 @@ STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在
 `POST /api/scd30/frc` 请求体 `{"ppm":420}`，以当前读数为该浓度做强制校准，会覆盖自动校准学到的参数。
 
 `POST /api/sht4x/heat` 给 SHT41 加热 1 秒恢复湿度精度；之后一分钟温湿度为 `null`，传感器还热着。
+
+`GET /api/wifi` 返回已保存的网络。`target` 是正在处理的网络，空字符串表示空闲；`last` 是上次连接的 Unix 秒数，没连过为 0：
+
+```
+{"target":"","ap":false,"saved":[{"ssid":"Lab","connected":true,"last":1757116800}]}
+```
+
+`POST /api/wifi` 请求体 `{"ssid":"Lab","password":"…"}` 保存（同名覆盖密码）并立即尝试连接，密码留空表示开放网络；`POST /api/wifi/connect` 和 `POST /api/wifi/delete` 请求体 `{"ssid":"Lab"}`，正连着或正在连的网络不能删。这些接口只把请求交给后台任务就返回，结果要轮询 `/api/wifi` 看 `target` 何时变空。
+
+`POST /api/wifi/scan` 扫描附近的网络，约 5 秒（和 BLE 共用射频），按信号从强到弱、同名只留最强的、不含隐藏网络；正在连接时返回 503：
+
+```
+[{"ssid":"Lab","rssi":-58},{"ssid":"Home","rssi":-71}]
+```
 
 `POST /api/ota` 请求体为固件镜像，写入后重启。新固件连上 Wi-Fi 才确认有效，否则下次复位回滚到旧版：
 
@@ -81,7 +99,7 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 - `components/devtime/`：SNTP 对时与浏览器校时。
 - `components/history/`：历史样本的存储与查询，littlefs 是 `joltwallet/littlefs` 管理组件。
 - `components/webui/`：HTTP 服务和网页，`www/` 里的页面与字体经 EMBED_FILES 编译进固件。
-- `components/wifi/`：Wi-Fi STA 连接与 mDNS，mDNS 是 `espressif/mdns` 管理组件，版本锁在 `dependencies.lock`。
+- `components/wifi/`：多组 Wi-Fi 的存储、扫描与连接任务、配网热点、mDNS；mDNS 是 `espressif/mdns` 管理组件，版本锁在 `dependencies.lock`。
 
 ## 命令
 
@@ -92,7 +110,7 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 | `idf.py build` | 编译 |
 | `idf.py -p <PORT> flash monitor` | 烧写并看串口 |
 | `idf.py set-target esp32c3` | 改过 `sdkconfig.defaults` 后重新生成 `sdkconfig`，旧文件存为 `sdkconfig.old` |
-| `idf.py menuconfig` | 填 Wi-Fi 凭据、改设备名（`envmon` 菜单），或临时改配置；只改本地 `sdkconfig`，不入库 |
+| `idf.py menuconfig` | 填首次开机用的 Wi-Fi 凭据、改设备名（`envmon` 菜单），或临时改配置；只改本地 `sdkconfig`，不入库 |
 
 `sdkconfig` 由 `sdkconfig.defaults` 生成，已有的 `sdkconfig` 会压住新默认值，所以改 defaults 后必须重新生成。
 

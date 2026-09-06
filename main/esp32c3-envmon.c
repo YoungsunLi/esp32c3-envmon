@@ -28,11 +28,10 @@ void app_main(void)
 {
     ESP_ERROR_CHECK(nvs_flash_init()); // 射频校准数据存在 NVS，BLE/WiFi 启动前必须就绪
     ble_adv_start();
-    if (wifi_start()) {
-        ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip, NULL));
-        devtime_start();
-        webui_start();
-    }
+    wifi_start();
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip, NULL));
+    devtime_start();
+    webui_start();
     history_start();
     sensors_start();
 }

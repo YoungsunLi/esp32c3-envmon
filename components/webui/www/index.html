@@ -101,9 +101,11 @@
   .row .main { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .row .main b { font-weight: 600; white-space: nowrap; }
   .row .desc { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
-  .row .ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .row .ctl, .net .ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .group.disabled .row { opacity: 0.45; pointer-events: none; }
-  input[type="number"] { font: inherit; font-family: var(--num); color: var(--ink); background: var(--surface-2); border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; width: 76px; font-variant-numeric: tabular-nums; }
+  input[type="number"], input[type="text"], input[type="password"] { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; }
+  input[type="number"] { font-family: var(--num); width: 76px; font-variant-numeric: tabular-nums; }
+  input[type="text"], input[type="password"] { flex: 1; min-width: 0; max-width: 220px; }
   .unit-in { font-size: 13px; color: var(--muted); }
   .btn { font: inherit; font-size: 14px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); border-radius: 6px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
   .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
@@ -126,6 +128,14 @@
   .status { font-size: 13px; color: var(--muted); padding-bottom: 12px; }
   .status.ok { color: var(--online); }
   .status.err { color: var(--bad); }
+  .status:empty { display: none; }
+  .net { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .net > div { min-width: 0; }
+  .net b { font-weight: 600; overflow-wrap: anywhere; }
+  .net .sub { font-size: 13px; color: var(--muted); }
+  .net .rssi { font-size: 12px; color: var(--muted); font-family: var(--num); white-space: nowrap; }
+  .net.pick { cursor: pointer; }
+  .net.pick:hover { color: var(--accent); }
 
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; }
   .toast.show { opacity: 1; }
@@ -279,7 +289,28 @@
         <dt>信号</dt><dd id="rssi"></dd>
       </dl>
     </div>
-    <p class="note">多组网络与热点配网尚未实现，目前凭据在编译时配置。</p>
+    <div class="group">
+      <h2>已保存的网络</h2>
+      <p class="note">开机或掉线时，在附近能搜到的已保存网络里按信号从强到弱依次尝试，最多保存 5 个。</p>
+      <div id="saved"></div>
+    </div>
+    <div class="group">
+      <h2>添加网络</h2>
+      <div class="row">
+        <div class="main"><b>附近的网络</b><div class="ctl"><button class="btn" id="scan">扫描</button></div></div>
+        <p class="desc">点一个自动填入名称；隐藏网络直接手填。</p>
+      </div>
+      <div id="scanlist"></div>
+      <div class="row">
+        <div class="main"><b>网络名称</b><div class="ctl"><input type="text" id="newssid" maxlength="32" placeholder="SSID" aria-label="网络名称"></div></div>
+      </div>
+      <div class="row">
+        <div class="main"><b>密码</b><div class="ctl"><input type="password" id="newpwd" maxlength="63" placeholder="留空表示无密码" aria-label="密码"><button class="btn primary" id="addnet">保存并连接</button></div></div>
+        <p class="desc">保存后立即尝试连接；连不上就退回当前网络，但记录保留。</p>
+      </div>
+      <div class="status" id="nstatus"></div>
+    </div>
+    <p class="note">附近没有能连上的已保存网络时，设备会开热点 <b id="apname">envmon-setup</b>，手机连上后打开 192.168.4.1 就是本页。</p>
   </section>
 
   <div class="toast" id="toast"></div>
@@ -312,6 +343,7 @@
       document.querySelectorAll('nav [role="tab"]').forEach((x) => x.setAttribute('aria-selected', x === b));
       ['readings', 'settings', 'firmware', 'network'].forEach((t) => { $('tab-' + t).hidden = t !== b.dataset.tab; });
       if (b.dataset.tab === 'settings') loadSettings();
+      if (b.dataset.tab === 'network') loadWifi();
     });
   });
 
@@ -443,13 +475,15 @@
   async function loadStatus() {
     let s;
     try { s = await getJSON('/api/status'); } catch (e) { return; }
-    $('addr').textContent = s.name + '.local · ' + s.ip;
+    // 没连上路由器时地址是热点的；热点名和固件里的规则一致：设备名 + "-setup"
+    const addr = s.ip ? s.name + '.local · ' + s.ip : s.ap ? '热点 ' + s.name + '-setup · 192.168.4.1' : '未连接';
+    $('addr').textContent = addr; $('netaddr').textContent = addr; $('apname').textContent = s.name + '-setup';
     $('version').textContent = s.version; $('built').textContent = s.built; $('partition').textContent = s.partition;
     $('devtime').textContent = fmtTime(s.time) + ' · ' + (s.time_source === 'sntp' ? '已对时（SNTP）' : s.time_source === 'browser' ? '已对时（手机校时）' : '未对时');
     $('uptime').textContent = fmtUptime(s.uptime_s);
     $('heap').textContent = Math.round(s.free_heap / 1024) + ' KB';
     $('hist').textContent = '已存 ' + s.history_days + ' 天 · 剩余 ' + (s.history_max_days - s.history_days) + ' 天';
-    $('ssid').textContent = s.ssid || '未连接'; $('netaddr').textContent = s.name + '.local · ' + s.ip;
+    $('ssid').textContent = s.ssid || (s.ap ? '未连接，热点已开启' : '未连接');
     $('rssi').textContent = s.rssi ? '−' + Math.abs(s.rssi) + ' dBm，' + (s.rssi > -60 ? '良好' : s.rssi > -70 ? '一般' : '弱') : '—';
     $('nosync').hidden = s.time_source != null;
     if (s.time_source == null && !timePushed) {
@@ -599,6 +633,69 @@
     $('heat').disabled = true; $('heat').textContent = '加热中…';
     try { await request('/api/sht4x/heat', ''); toast('加热完成，一分钟后恢复温湿度'); } catch (e) { toast('加热失败：' + e.message); }
     $('heat').disabled = false; $('heat').textContent = '加热 1 秒';
+  });
+
+  // ---- 网络：列表来自 /api/wifi；连接是异步的，发出请求后轮询到设备空闲为止
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fmtDay = (sec) => { const d = new Date(sec * 1000); return (d.getMonth() + 1) + '/' + d.getDate(); };
+  let wifi = null, busy = false;
+  async function loadWifi() {
+    try { wifi = await getJSON('/api/wifi'); } catch (e) { return null; }
+    // 正在用的（已连接或连接中）不给连接和删除按钮，固件也会拒绝
+    $('saved').innerHTML = wifi.saved.map((n, i) => { const inUse = n.connected || n.ssid === wifi.target; return '<div class="net"><div><b>' + esc(n.ssid) + '</b><div class="sub">' +
+      (n.connected ? '已连接' : inUse ? '连接中…' : n.last ? '上次连接 ' + fmtDay(n.last) : '还没连上过') + '</div></div><div class="ctl">' +
+      (inUse ? '' : '<button class="btn" data-conn="' + i + '">连接</button><button class="btn" data-del="' + i + '">删除</button>') + '</div></div>'; }).join('') ||
+      '<p class="note">还没有保存的网络。</p>';
+    return wifi;
+  }
+  // 切网时本页可能跟着断线：设备换到别的网络、或热点在连上后关闭，所以结果要写在页面上而不只是提示条
+  async function waitConnect(ssid) {
+    const st = $('nstatus'), viaAp = wifi && wifi.ap, deadline = Date.now() + 45000;
+    busy = true; $('addnet').disabled = true;
+    st.className = 'status'; st.textContent = '正在连接 ' + ssid + '…';
+    let w = null;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1000));
+      w = await loadWifi();
+      if (w && !w.target) break;
+      if (w && w.target !== ssid) st.textContent = '连不上 ' + ssid + '，正在退回 ' + w.target + '…';
+      w = null;
+    }
+    const s = await loadStatus(), cur = w && w.saved.find((n) => n.connected), name = s ? s.name : 'envmon';
+    st.className = 'status err';
+    if (!w) st.textContent = '设备没有响应。如果它已连上 ' + ssid + '，请把手机连到该网络后打开 ' + name + '.local。';
+    else if (cur && cur.ssid === ssid) { st.className = 'status ok'; st.textContent = '已连接到 ' + ssid + (s && s.ip ? '，地址 ' + s.ip : '') + (viaAp ? '。热点即将关闭，请把手机连回 ' + ssid + ' 后打开 ' + name + '.local。' : '。'); }
+    else if (cur) st.textContent = '连不上 ' + ssid + '，已退回 ' + cur.ssid + '。';
+    else st.textContent = '连不上 ' + ssid + '，附近也没有别的已保存网络，热点 ' + name + '-setup 已开启。';
+    busy = false; $('addnet').disabled = false;
+  }
+  $('saved').addEventListener('click', async (e) => {
+    const d = e.target.dataset;
+    if (busy || !wifi) return;
+    if (d.del != null) {
+      try { await request('/api/wifi/delete', { ssid: wifi.saved[d.del].ssid }); toast('已删除'); loadWifi(); } catch (e) { toast('删除失败：' + e.message); }
+    } else if (d.conn != null) {
+      const ssid = wifi.saved[d.conn].ssid;
+      try { await request('/api/wifi/connect', { ssid }); } catch (e) { toast('连接失败：' + e.message); return; }
+      waitConnect(ssid);
+    }
+  });
+  $('scan').addEventListener('click', async () => {
+    $('scan').disabled = true; $('scan').textContent = '扫描中…';
+    try {
+      const found = JSON.parse(await request('/api/wifi/scan', ''));
+      $('scanlist').innerHTML = found.map((f) => '<div class="net pick" data-ssid="' + esc(f.ssid) + '"><b>' + esc(f.ssid) + '</b><span class="rssi">' + f.rssi + ' dBm</span></div>').join('') || '<p class="note">没扫到网络。</p>';
+    } catch (e) { toast('扫描失败：' + e.message); }
+    $('scan').disabled = false; $('scan').textContent = '扫描';
+  });
+  $('scanlist').addEventListener('click', (e) => { const n = e.target.closest('[data-ssid]'); if (n) { $('newssid').value = n.dataset.ssid; $('newpwd').focus(); } });
+  $('addnet').addEventListener('click', async () => {
+    const ssid = $('newssid').value.trim();
+    if (!ssid) { toast('先填网络名称'); return; }
+    if (busy) return;
+    try { await request('/api/wifi', { ssid, password: $('newpwd').value }); } catch (e) { toast('保存失败：' + e.message); return; }
+    $('newssid').value = ''; $('newpwd').value = '';
+    waitConnect(ssid);
   });
 
   // ---- 固件更新

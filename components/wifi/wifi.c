@@ -1,53 +1,384 @@
 #include "wifi.h"
 
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "mdns.h"
+#include "nvs.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "wifi";
+
+#define AP_NAME CONFIG_ENVMON_DEVICE_NAME "-setup"
+#define SCAN_MAX 20
+
+#define BIT_STARTED BIT0
+#define BIT_GOT_IP BIT1
+#define BIT_DISCONNECTED BIT2
+#define BIT_REQUEST BIT3
+
+typedef struct {
+    char ssid[33];
+    char password[65];
+    uint32_t last;
+} net_t;
+
+static EventGroupHandle_t events;
+static SemaphoreHandle_t scan_lock; // 驱动同一时刻只能有一个扫描
+static nvs_handle_t nvs;
+
+// 以下都由 lock 保护，只有连接任务写 current 和 target，所以任务自己读它们不加锁；nets 在 NVS 里有一份，其余只在内存
+static SemaphoreHandle_t lock;
+static net_t nets[WIFI_MAX_SAVED];
+static size_t count;
+static int current = -1; // 连着的网络在 nets 里的下标
+static char target[33];  // 任务正在处理的网络（排队中或连接中），空表示空闲
+static char request[33]; // 网页要求连的，任务取走后清空
+static bool ap_on;
+
+static void save(void)
+{
+    ESP_ERROR_CHECK(count ? nvs_set_blob(nvs, "wifi", nets, count * sizeof nets[0]) : nvs_erase_key(nvs, "wifi"));
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+}
+
+static void load(void)
+{
+    size_t len = sizeof nets;
+    esp_err_t err = nvs_get_blob(nvs, "wifi", nets, &len);
+    if (err == ESP_OK && len % sizeof nets[0] == 0) {
+        count = len / sizeof nets[0];
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGW(TAG, "saved networks unreadable (%s, %u bytes), starting empty", esp_err_to_name(err), (unsigned)len);
+    }
+    if (count == 0 && CONFIG_ENVMON_WIFI_SSID[0] != '\0') { // menuconfig 里的凭据只做种子，之后在网页上管理
+        strlcpy(nets[0].ssid, CONFIG_ENVMON_WIFI_SSID, sizeof nets[0].ssid);
+        strlcpy(nets[0].password, CONFIG_ENVMON_WIFI_PASSWORD, sizeof nets[0].password);
+        count = 1;
+        save();
+    }
+}
+
+static int find(const char *ssid)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(nets[i].ssid, ssid) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// 记下连接时间；对上时间之前的值没意义，页面只显示到天，同一天不重复写 flash
+static void touch(int idx)
+{
+    uint32_t now = time(NULL);
+    if (now < 1700000000 || now / 86400 == nets[idx].last / 86400) {
+        return;
+    }
+    nets[idx].last = now;
+    save();
+}
+
+// 让任务去连；调用时持有 lock
+static void ask(const char *ssid)
+{
+    strcpy(request, ssid);
+    strcpy(target, ssid);
+    xEventGroupSetBits(events, BIT_REQUEST);
+}
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == IP_EVENT) {
         ip_event_got_ip_t *e = data;
         ESP_LOGI(TAG, "got ip " IPSTR, IP2STR(&e->ip_info.ip));
-        return;
-    }
-    if (id == WIFI_EVENT_STA_DISCONNECTED) {
-        ESP_LOGW(TAG, "disconnected, reconnecting");
-    }
-    esp_err_t err = esp_wifi_connect();
-    if (err != ESP_ERR_WIFI_NOT_STARTED) { // 重启前 Wi-Fi 被 stop 也会触发断线事件，此时不再重连
-        ESP_ERROR_CHECK(err);
+        xEventGroupSetBits(events, BIT_GOT_IP);
+    } else if (id == WIFI_EVENT_STA_START) {
+        xEventGroupSetBits(events, BIT_STARTED);
+    } else {
+        wifi_event_sta_disconnected_t *e = data;
+        ESP_LOGI(TAG, "disconnected from %.*s, reason %d", e->ssid_len, e->ssid, e->reason);
+        xEventGroupSetBits(events, BIT_DISCONNECTED);
     }
 }
 
-bool wifi_start(void)
+// 热点和 STA 同时工作，配网时手机不掉线
+static void set_ap(bool on)
 {
-    if (CONFIG_ENVMON_WIFI_SSID[0] == '\0') {
-        ESP_LOGW(TAG, "no SSID configured (menuconfig > envmon), Wi-Fi stays off");
+    if (on == ap_on) {
+        return;
+    }
+    ESP_ERROR_CHECK(esp_wifi_set_mode(on ? WIFI_MODE_APSTA : WIFI_MODE_STA));
+    if (on) {
+        wifi_config_t cfg = {.ap = {.ssid = AP_NAME, .max_connection = 2, .authmode = WIFI_AUTH_OPEN}};
+        ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &cfg));
+        ESP_LOGW(TAG, "no saved network reachable, hotspot %s is up, open http://192.168.4.1/", AP_NAME);
+    } else {
+        ESP_LOGI(TAG, "hotspot down");
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    ap_on = on;
+    xSemaphoreGive(lock);
+}
+
+static void lost(void)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (current >= 0) {
+        touch(current);
+        current = -1;
+    }
+    xSemaphoreGive(lock);
+}
+
+// 连一个已保存的网络，最多等 15 秒
+static bool attempt(const char *ssid)
+{
+    wifi_config_t cfg = {0};
+    xSemaphoreTake(lock, portMAX_DELAY);
+    int idx = find(ssid);
+    if (idx >= 0) {
+        memcpy(cfg.sta.ssid, nets[idx].ssid, sizeof cfg.sta.ssid);
+        memcpy(cfg.sta.password, nets[idx].password, sizeof cfg.sta.password);
+        strcpy(target, ssid);
+    }
+    xSemaphoreGive(lock);
+    if (idx < 0) {
+        return false; // 排队期间被删了
+    }
+    cfg.sta.threshold.authmode = cfg.sta.password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    ESP_LOGI(TAG, "connecting to %s", ssid);
+    if (current >= 0) {
+        vTaskDelay(pdMS_TO_TICKS(500)); // 切换是网页发起的，让那个请求的响应先发出去
+        esp_wifi_disconnect();          // 只在重启前 Wi-Fi 已停时失败，下面的 connect 会报出来
+        xEventGroupWaitBits(events, BIT_DISCONNECTED, pdTRUE, pdFALSE, pdMS_TO_TICKS(2000));
+        lost();
+    }
+    xEventGroupClearBits(events, BIT_GOT_IP | BIT_DISCONNECTED);
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
+    bool ok = false;
+    esp_err_t err = esp_wifi_connect(); // 重启前 Wi-Fi 已被 stop，这时会失败，任务随后就没事可做了
+    if (err == ESP_OK) {
+        EventBits_t bits = xEventGroupWaitBits(events, BIT_GOT_IP | BIT_DISCONNECTED, pdTRUE, pdFALSE, pdMS_TO_TICKS(15000));
+        ok = (bits & (BIT_GOT_IP | BIT_DISCONNECTED)) == BIT_GOT_IP;
+        if (bits == 0) { // 超时：收回驱动里还在进行的尝试，下一次 connect 才能干净开始
+            esp_wifi_disconnect();
+            xEventGroupWaitBits(events, BIT_DISCONNECTED, pdTRUE, pdFALSE, pdMS_TO_TICKS(2000));
+        }
+    } else {
+        ESP_LOGW(TAG, "connect: %s", esp_err_to_name(err));
+    }
+    if (ok) {
+        xSemaphoreTake(lock, portMAX_DELAY);
+        current = find(ssid); // 尝试期间不能删 target，所以一定找得到；别的条目被删会让下标移动
+        touch(current);
+        xSemaphoreGive(lock);
+        ESP_LOGI(TAG, "connected to %s", ssid);
+    } else {
+        ESP_LOGW(TAG, "%s failed", ssid);
+    }
+    return ok;
+}
+
+// 扫描后按信号从强到弱试已保存的，扫不到的（隐藏网络）最后盲试
+static bool try_saved(void)
+{
+    char saved[WIFI_MAX_SAVED][33];
+    xSemaphoreTake(lock, portMAX_DELAY);
+    size_t n = count;
+    for (size_t i = 0; i < n; i++) {
+        strcpy(saved[i], nets[i].ssid);
+    }
+    xSemaphoreGive(lock);
+    if (n == 0) {
         return false;
     }
+    wifi_ap_t found[SCAN_MAX];
+    int seen = wifi_scan(found, SCAN_MAX);
+    bool tried[WIFI_MAX_SAVED] = {0};
+    for (int i = 0; i < seen; i++) {
+        for (size_t j = 0; j < n; j++) {
+            if (!tried[j] && strcmp(found[i].ssid, saved[j]) == 0) {
+                tried[j] = true;
+                if (attempt(saved[j])) {
+                    return true;
+                }
+            }
+        }
+    }
+    for (size_t j = 0; j < n; j++) {
+        if (!tried[j] && attempt(saved[j])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 网页指定的先试，连不上就退回按信号强度选
+static bool connect_any(void)
+{
+    char want[33];
+    xSemaphoreTake(lock, portMAX_DELAY);
+    strcpy(want, request);
+    request[0] = '\0';
+    xSemaphoreGive(lock);
+    xEventGroupClearBits(events, BIT_REQUEST);
+    bool ok = (want[0] != '\0' && attempt(want)) || try_saved();
+    xSemaphoreTake(lock, portMAX_DELAY);
+    strcpy(target, request); // 期间又来了新请求就接着算忙，页面不会误判成结束
+    xSemaphoreGive(lock);
+    return ok;
+}
+
+static void task(void *arg)
+{
+    xEventGroupWaitBits(events, BIT_STARTED, pdTRUE, pdFALSE, portMAX_DELAY);
+    for (;;) {
+        if (!connect_any()) {
+            set_ap(true);
+            xEventGroupWaitBits(events, BIT_REQUEST, pdFALSE, pdFALSE, pdMS_TO_TICKS(30000)); // 每 30 秒重试，有新请求就不等
+            continue;
+        }
+        // 热点再留 10 秒，让配网页面拿到结果
+        if (ap_on && !(xEventGroupWaitBits(events, BIT_DISCONNECTED, pdFALSE, pdFALSE, pdMS_TO_TICKS(10000)) & BIT_DISCONNECTED)) {
+            set_ap(false);
+        }
+        EventBits_t bits = xEventGroupWaitBits(events, BIT_DISCONNECTED | BIT_REQUEST, pdFALSE, pdFALSE, portMAX_DELAY);
+        if (bits & BIT_DISCONNECTED) {
+            xEventGroupClearBits(events, BIT_DISCONNECTED);
+            lost();
+            ESP_LOGW(TAG, "connection lost, reconnecting");
+        }
+    }
+}
+
+void wifi_start(void)
+{
+    lock = xSemaphoreCreateMutex();
+    scan_lock = xSemaphoreCreateMutex();
+    events = xEventGroupCreate();
+    ESP_ERROR_CHECK(nvs_open("envmon", NVS_READWRITE, &nvs));
+    load();
+
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_t *netif = esp_netif_create_default_wifi_sta();
-    ESP_ERROR_CHECK(esp_netif_set_hostname(netif, CONFIG_ENVMON_DEVICE_NAME));
+    esp_netif_t *sta = esp_netif_create_default_wifi_sta();
+    ESP_ERROR_CHECK(esp_netif_set_hostname(sta, CONFIG_ENVMON_DEVICE_NAME));
+    esp_netif_create_default_wifi_ap();
 
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM)); // 凭据自己存，不让驱动每次 set_config 都写 flash
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START, on_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, on_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL));
-
-    wifi_config_t cfg = {.sta = {.ssid = CONFIG_ENVMON_WIFI_SSID, .password = CONFIG_ENVMON_WIFI_PASSWORD}};
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
 
     ESP_ERROR_CHECK(mdns_init());
     ESP_ERROR_CHECK(mdns_hostname_set(CONFIG_ENVMON_DEVICE_NAME));
-    return true;
+    xTaskCreate(task, "wifi", 4096, NULL, 3, NULL);
+}
+
+void wifi_get_status(wifi_status_t *out)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    strcpy(out->target, target);
+    out->ap = ap_on;
+    out->count = count;
+    for (size_t i = 0; i < count; i++) {
+        strcpy(out->saved[i].ssid, nets[i].ssid);
+        out->saved[i].last = nets[i].last;
+        out->saved[i].connected = (int)i == current;
+    }
+    xSemaphoreGive(lock);
+}
+
+int wifi_scan(wifi_ap_t *out, size_t max)
+{
+    xSemaphoreTake(scan_lock, portMAX_DELAY);
+    int n = -1;
+    esp_err_t err = esp_wifi_scan_start(NULL, true);
+    if (err == ESP_OK) {
+        uint16_t got = 30;
+        wifi_ap_record_t *recs = malloc(got * sizeof *recs);
+        assert(recs != NULL);
+        ESP_ERROR_CHECK(esp_wifi_scan_get_ap_records(&got, recs)); // 顺便释放驱动里的扫描结果
+        n = 0;
+        for (uint16_t i = 0; i < got && (size_t)n < max; i++) { // 驱动已按信号排序，同名只留第一个
+            const char *ssid = (const char *)recs[i].ssid;
+            bool dup = ssid[0] == '\0';
+            for (int j = 0; j < n && !dup; j++) {
+                dup = strcmp(out[j].ssid, ssid) == 0;
+            }
+            if (!dup) {
+                strlcpy(out[n].ssid, ssid, sizeof out[n].ssid);
+                out[n++].rssi = recs[i].rssi;
+            }
+        }
+        free(recs);
+    } else if (err != ESP_ERR_WIFI_STATE && err != ESP_ERR_WIFI_NOT_STARTED) { // 正在连接、重启前已停
+        ESP_ERROR_CHECK(err);
+    }
+    xSemaphoreGive(scan_lock);
+    return n;
+}
+
+esp_err_t wifi_add(const char *ssid, const char *password)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    int i = find(ssid);
+    esp_err_t err = ESP_OK;
+    if (i < 0 && count == WIFI_MAX_SAVED) {
+        err = ESP_ERR_NO_MEM;
+    } else {
+        if (i < 0) {
+            i = count++;
+            nets[i] = (net_t){0};
+            strcpy(nets[i].ssid, ssid);
+        }
+        strcpy(nets[i].password, password);
+        save();
+        ask(ssid);
+    }
+    xSemaphoreGive(lock);
+    return err;
+}
+
+esp_err_t wifi_connect(const char *ssid)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    int i = find(ssid);
+    if (i >= 0) {
+        ask(ssid);
+    }
+    xSemaphoreGive(lock);
+    return i < 0 ? ESP_ERR_NOT_FOUND : ESP_OK;
+}
+
+esp_err_t wifi_remove(const char *ssid)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    int i = find(ssid);
+    esp_err_t err = i < 0 ? ESP_ERR_NOT_FOUND : (i == current || strcmp(target, ssid) == 0) ? ESP_ERR_INVALID_STATE : ESP_OK;
+    if (err == ESP_OK) {
+        memmove(&nets[i], &nets[i + 1], (--count - i) * sizeof nets[0]);
+        if (i < current) {
+            current--;
+        }
+        save();
+    }
+    xSemaphoreGive(lock);
+    return err;
 }

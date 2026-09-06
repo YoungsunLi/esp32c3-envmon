@@ -22,6 +22,7 @@
 #include "readings.h"
 #include "sdkconfig.h"
 #include "sensors.h"
+#include "wifi.h"
 
 // 页面和数字字体编译进固件，见 CMakeLists 的 EMBED_FILES
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
@@ -76,6 +77,20 @@ static int read_body(httpd_req_t *req, char *buf, size_t cap)
     }
     buf[got] = '\0';
     return got;
+}
+
+// 读请求体并解析 JSON；失败时已回复 400，返回 NULL
+static cJSON *parse_body(httpd_req_t *req, char *buf, size_t cap)
+{
+    if (read_body(req, buf, cap) < 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too long or missing");
+        return NULL;
+    }
+    cJSON *json = cJSON_Parse(buf);
+    if (json == NULL) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON");
+    }
+    return json;
 }
 
 // 传感器操作的错误映射：没接 404，其余 500
@@ -154,27 +169,29 @@ static esp_err_t on_history(httpd_req_t *req)
 static esp_err_t on_status(httpd_req_t *req)
 {
     const esp_app_desc_t *app = esp_app_get_description();
-    wifi_ap_record_t ap = {0};
-    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) {
-        ap.ssid[0] = '\0'; // 未连接
+    char net[128] = "\"ssid\":null,\"ip\":null,\"rssi\":null"; // 没连上时三项都是 null
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        char ssid[80];
+        json_string(ssid, sizeof ssid, (const char *)ap.ssid);
+        esp_netif_ip_info_t ip;
+        ESP_ERROR_CHECK(esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip));
+        snprintf(net, sizeof net, "\"ssid\":\"%s\",\"ip\":\"" IPSTR "\",\"rssi\":%d", ssid, IP2STR(&ip.ip), ap.rssi);
     }
-    char ssid[80];
-    json_string(ssid, sizeof ssid, (const char *)ap.ssid);
-    esp_netif_ip_info_t ip = {0};
-    ESP_ERROR_CHECK(esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip));
+    wifi_status_t w;
+    wifi_get_status(&w);
     const char *src = devtime_source();
     char src_json[16] = "null";
     if (src != NULL) {
         snprintf(src_json, sizeof src_json, "\"%s\"", src);
     }
-    char body[448];
+    char body[512];
     snprintf(body, sizeof body,
              "{\"name\":\"" CONFIG_ENVMON_DEVICE_NAME "\",\"version\":\"%s\",\"built\":\"%s %s\",\"partition\":\"%s\",\"uptime_s\":%lld,\"free_heap\":%lu,"
-             "\"history_days\":%d,\"history_max_days\":%d,\"time\":%lld,\"time_source\":%s,"
-             "\"ssid\":\"%s\",\"ip\":\"" IPSTR "\",\"rssi\":%d}",
+             "\"history_days\":%d,\"history_max_days\":%d,\"time\":%lld,\"time_source\":%s,%s,\"ap\":%s}",
              app->version, app->date, app->time, esp_ota_get_running_partition()->label,
              (long long)(esp_timer_get_time() / 1000000), (unsigned long)esp_get_free_heap_size(), history_days(),
-             HISTORY_DAYS, (long long)time(NULL), src_json, ssid, IP2STR(&ip.ip), ap.rssi);
+             HISTORY_DAYS, (long long)time(NULL), src_json, net, w.ap ? "true" : "false");
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -242,12 +259,9 @@ static esp_err_t send_settings(httpd_req_t *req)
 static esp_err_t on_settings_post(httpd_req_t *req)
 {
     char body[128];
-    if (read_body(req, body, sizeof body) < 0) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too long or missing");
-    }
-    cJSON *json = cJSON_Parse(body);
+    cJSON *json = parse_body(req, body, sizeof body);
     if (json == NULL) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON");
+        return ESP_OK;
     }
     esp_err_t err = ESP_OK;
     const char *bad = NULL;
@@ -291,10 +305,10 @@ static esp_err_t on_settings_post(httpd_req_t *req)
 static esp_err_t on_frc(httpd_req_t *req)
 {
     char body[32];
-    if (read_body(req, body, sizeof body) < 0) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too long or missing");
+    cJSON *json = parse_body(req, body, sizeof body);
+    if (json == NULL) {
+        return ESP_OK;
     }
-    cJSON *json = cJSON_Parse(body);
     cJSON *ppm = cJSON_GetObjectItem(json, "ppm");
     bool ok = cJSON_IsNumber(ppm) && ppm->valueint >= 400 && ppm->valueint <= 2000;
     int value = ok ? ppm->valueint : 0;
@@ -310,6 +324,122 @@ static esp_err_t on_heat(httpd_req_t *req)
 {
     esp_err_t err = sensors_sht4x_heat();
     return err == ESP_OK ? httpd_resp_sendstr(req, "ok") : sensor_error(req, err);
+}
+
+// 网络状态：target 是正在处理的网络（空表示空闲），saved 是已保存列表
+static esp_err_t on_wifi(httpd_req_t *req)
+{
+    wifi_status_t w;
+    wifi_get_status(&w);
+    char body[768], s[80];
+    json_string(s, sizeof s, w.target);
+    int len = snprintf(body, sizeof body, "{\"target\":\"%s\",\"ap\":%s,\"saved\":[", s, w.ap ? "true" : "false");
+    for (size_t i = 0; i < w.count; i++) {
+        json_string(s, sizeof s, w.saved[i].ssid);
+        len += snprintf(body + len, sizeof body - len, "%s{\"ssid\":\"%s\",\"connected\":%s,\"last\":%lu}", i ? "," : "", s,
+                        w.saved[i].connected ? "true" : "false", (unsigned long)w.saved[i].last);
+    }
+    len += snprintf(body + len, sizeof body - len, "]}");
+    assert((size_t)len < sizeof body);
+    return send_json(req, body, len);
+}
+
+static esp_err_t on_wifi_scan(httpd_req_t *req)
+{
+    const size_t max = 20, cap = 2048; // 每项最长 88 字节
+    wifi_ap_t *found = malloc(max * sizeof *found);
+    char *body = malloc(cap);
+    assert(found != NULL && body != NULL);
+    int n = wifi_scan(found, max);
+    esp_err_t err;
+    if (n < 0) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        err = httpd_resp_sendstr(req, "connecting, retry in a few seconds");
+    } else {
+        int len = snprintf(body, cap, "[");
+        for (int i = 0; i < n; i++) {
+            char s[80];
+            json_string(s, sizeof s, found[i].ssid);
+            len += snprintf(body + len, cap - len, "%s{\"ssid\":\"%s\",\"rssi\":%d}", i ? "," : "", s, found[i].rssi);
+        }
+        len += snprintf(body + len, cap - len, "]");
+        assert((size_t)len < cap);
+        err = send_json(req, body, len);
+    }
+    free(found);
+    free(body);
+    return err;
+}
+
+// 请求体里的 ssid 字段，1~32 字节；不合法返回 NULL
+static const char *json_ssid(cJSON *json)
+{
+    cJSON *s = cJSON_GetObjectItem(json, "ssid");
+    if (!cJSON_IsString(s) || s->valuestring[0] == '\0' || strlen(s->valuestring) > 32) {
+        return NULL;
+    }
+    return s->valuestring;
+}
+
+static esp_err_t wifi_error(httpd_req_t *req, esp_err_t err)
+{
+    switch (err) {
+    case ESP_OK:
+        return httpd_resp_sendstr(req, "ok");
+    case ESP_ERR_NOT_FOUND:
+        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not a saved network");
+    case ESP_ERR_NO_MEM: {
+        char full[48];
+        snprintf(full, sizeof full, "at most %d networks, delete one first", WIFI_MAX_SAVED);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, full);
+    }
+    case ESP_ERR_INVALID_STATE:
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "network in use, switch to another first");
+    default:
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+    }
+}
+
+// 请求体 {"ssid":"…","password":"…"}，密码可省略或留空；存入后立即尝试连接
+static esp_err_t on_wifi_add(httpd_req_t *req)
+{
+    char body[256];
+    cJSON *json = parse_body(req, body, sizeof body);
+    if (json == NULL) {
+        return ESP_OK;
+    }
+    const char *ssid = json_ssid(json);
+    cJSON *pw = cJSON_GetObjectItem(json, "password");
+    const char *password = cJSON_IsString(pw) ? pw->valuestring : "";
+    size_t n = strlen(password);
+    const char *bad = ssid == NULL ? "ssid must be 1~32 bytes" : (n != 0 && (n < 8 || n > 63)) ? "password must be empty or 8~63 bytes" : NULL;
+    esp_err_t err = bad != NULL ? httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, bad) : wifi_error(req, wifi_add(ssid, password));
+    cJSON_Delete(json);
+    return err;
+}
+
+// 请求体 {"ssid":"…"}，交给 wifi_connect / wifi_remove
+static esp_err_t with_ssid(httpd_req_t *req, esp_err_t (*op)(const char *))
+{
+    char body[96];
+    cJSON *json = parse_body(req, body, sizeof body);
+    if (json == NULL) {
+        return ESP_OK;
+    }
+    const char *ssid = json_ssid(json);
+    esp_err_t err = ssid == NULL ? httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "ssid must be 1~32 bytes") : wifi_error(req, op(ssid));
+    cJSON_Delete(json);
+    return err;
+}
+
+static esp_err_t on_wifi_connect(httpd_req_t *req)
+{
+    return with_ssid(req, wifi_connect);
+}
+
+static esp_err_t on_wifi_delete(httpd_req_t *req)
+{
+    return with_ssid(req, wifi_remove);
 }
 
 static esp_err_t on_index(httpd_req_t *req)
@@ -363,7 +493,7 @@ static esp_err_t on_ota(httpd_req_t *req)
 void webui_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 12;
+    cfg.max_uri_handlers = 16;
     httpd_handle_t server;
     ESP_ERROR_CHECK(httpd_start(&server, &cfg));
     const httpd_uri_t routes[] = {
@@ -377,6 +507,11 @@ void webui_start(void)
         {.uri = "/api/settings", .method = HTTP_POST, .handler = on_settings_post},
         {.uri = "/api/scd30/frc", .method = HTTP_POST, .handler = on_frc},
         {.uri = "/api/sht4x/heat", .method = HTTP_POST, .handler = on_heat},
+        {.uri = "/api/wifi", .method = HTTP_GET, .handler = on_wifi},
+        {.uri = "/api/wifi", .method = HTTP_POST, .handler = on_wifi_add},
+        {.uri = "/api/wifi/scan", .method = HTTP_POST, .handler = on_wifi_scan},
+        {.uri = "/api/wifi/connect", .method = HTTP_POST, .handler = on_wifi_connect},
+        {.uri = "/api/wifi/delete", .method = HTTP_POST, .handler = on_wifi_delete},
         {.uri = "/api/ota", .method = HTTP_POST, .handler = on_ota},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
