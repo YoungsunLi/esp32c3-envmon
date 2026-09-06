@@ -19,7 +19,10 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     if (id == WIFI_EVENT_STA_DISCONNECTED) {
         ESP_LOGW(TAG, "disconnected, reconnecting");
     }
-    ESP_ERROR_CHECK(esp_wifi_connect());
+    esp_err_t err = esp_wifi_connect();
+    if (err != ESP_ERR_WIFI_NOT_STARTED) { // 重启前 Wi-Fi 被 stop 也会触发断线事件，此时不再重连
+        ESP_ERROR_CHECK(err);
+    }
 }
 
 bool wifi_start(void)

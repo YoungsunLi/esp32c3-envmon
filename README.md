@@ -34,6 +34,14 @@ STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在
 {"temp_c":27.84,"rh":60.8,"co2_ppm":1220}
 ```
 
+`POST /api/ota` 请求体为固件镜像，写入后重启。新固件连上 Wi-Fi 才确认有效，否则下次复位回滚到旧版：
+
+```
+curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
+```
+
+接口没有鉴权，只在可信局域网内用。
+
 ## 代码结构
 
 - `main/`：装配层，启动各输出，循环读传感器写进 readings。
