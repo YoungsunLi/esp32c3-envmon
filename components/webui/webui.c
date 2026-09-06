@@ -20,7 +20,14 @@
 #include "history.h"
 #include "nvs.h"
 #include "readings.h"
+#include "sdkconfig.h"
 #include "sensors.h"
+
+// 页面和数字字体编译进固件，见 CMakeLists 的 EMBED_FILES
+extern const uint8_t index_html_start[] asm("_binary_index_html_start");
+extern const uint8_t index_html_end[] asm("_binary_index_html_end");
+extern const uint8_t num_woff2_start[] asm("_binary_num_woff2_start");
+extern const uint8_t num_woff2_end[] asm("_binary_num_woff2_end");
 
 // JSON 没有 NaN，缺失值输出 null
 static const char *number(char out[16], float v, int decimals)
@@ -160,9 +167,9 @@ static esp_err_t on_status(httpd_req_t *req)
     if (src != NULL) {
         snprintf(src_json, sizeof src_json, "\"%s\"", src);
     }
-    char body[400];
+    char body[448];
     snprintf(body, sizeof body,
-             "{\"version\":\"%s\",\"built\":\"%s %s\",\"partition\":\"%s\",\"uptime_s\":%lld,\"free_heap\":%lu,"
+             "{\"name\":\"" CONFIG_ENVMON_DEVICE_NAME "\",\"version\":\"%s\",\"built\":\"%s %s\",\"partition\":\"%s\",\"uptime_s\":%lld,\"free_heap\":%lu,"
              "\"history_days\":%d,\"history_max_days\":%d,\"time\":%lld,\"time_source\":%s,"
              "\"ssid\":\"%s\",\"ip\":\"" IPSTR "\",\"rssi\":%d}",
              app->version, app->date, app->time, esp_ota_get_running_partition()->label,
@@ -305,6 +312,19 @@ static esp_err_t on_heat(httpd_req_t *req)
     return err == ESP_OK ? httpd_resp_sendstr(req, "ok") : sensor_error(req, err);
 }
 
+static esp_err_t on_index(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    return httpd_resp_send(req, (const char *)index_html_start, index_html_end - index_html_start);
+}
+
+static esp_err_t on_font(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "font/woff2");
+    httpd_resp_set_hdr(req, "Cache-Control", "max-age=31536000, immutable");
+    return httpd_resp_send(req, (const char *)num_woff2_start, num_woff2_end - num_woff2_start);
+}
+
 // 请求体就是固件镜像，写进另一个 OTA 分区后重启；镜像头部由 esp_ota_write 校验
 static esp_err_t on_ota(httpd_req_t *req)
 {
@@ -347,6 +367,8 @@ void webui_start(void)
     httpd_handle_t server;
     ESP_ERROR_CHECK(httpd_start(&server, &cfg));
     const httpd_uri_t routes[] = {
+        {.uri = "/", .method = HTTP_GET, .handler = on_index},
+        {.uri = "/num.woff2", .method = HTTP_GET, .handler = on_font},
         {.uri = "/api/readings", .method = HTTP_GET, .handler = on_readings},
         {.uri = "/api/history", .method = HTTP_GET, .handler = on_history},
         {.uri = "/api/status", .method = HTTP_GET, .handler = on_status},

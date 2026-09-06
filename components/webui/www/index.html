@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32-C3 环境小站</title>
+<style>
+  @font-face { font-family: "Num"; src: url(/num.woff2) format("woff2"); font-weight: 500; font-display: swap; }
+  /* 暗色单主题，和设备屏幕一致。中性色是略偏蓝的冷灰；强调色只给可交互元素 */
+  :root {
+    color-scheme: dark;
+    --bg: #0a0b0d; --surface: #212326; --surface-2: #2b2e32; --ink: #e6e9ee; --muted: #868c94; --line: #363a3f;
+    --accent: #f6b73c; --accent-ink: #231a02;
+    --fair: #e0b33a; --high: #ef8446; --bad: #e25560; --cold: #4f9ff0; --cool: #7fc3e6;
+    --online: #3fc48a; /* 设备健康有颜色，环境读数正常才无色 */
+    --zone: rgba(230, 233, 238, 0.92); /* 轨道上的舒适段：白就是"正常"，和数字一致 */
+    --c-co2: #3fc48a; --c-temp: #f0a35e; --c-rh: #4f9ff0; /* 曲线身份色：哪条线，不是好不好 */
+    --radius: 12px;
+    --font: "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    --num: "Num", "Segoe UI", system-ui, sans-serif; /* 数字用 Barlow Semi Condensed 子集，屏幕上是同一字体 */
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+  main { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px; }
+  .num { font-family: var(--num); font-variant-numeric: tabular-nums; }
+
+  /* 手机上标题和状态一行、地址单独一行；宽屏三者一行 */
+  header { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 12px; padding: 4px 0 12px; }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: 0.02em; }
+  .addr { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+  @media (min-width: 600px) { header { grid-template-columns: auto 1fr auto; } .addr { grid-column: 2; grid-row: 1; } .link { grid-column: 3; } }
+  .link { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .link .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--online); animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+  .link.offline .dot { background: var(--bad); animation: none; }
+  .link.offline { color: var(--bad); }
+
+  nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+  nav button { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 12px; font: inherit; font-size: 14px; color: var(--muted); cursor: pointer; }
+  nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* 读数卡 */
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tile { background: var(--surface); border-radius: var(--radius); padding: 14px 16px 12px; min-width: 0; }
+  .tile.co2 { grid-column: 1 / -1; padding-top: 16px; }
+  .label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); }
+  .ext { font-size: 11px; white-space: nowrap; } /* 近 24 小时极值：给"现在"一个参照 */
+  .co2 .label { justify-content: flex-start; gap: 12px; }
+  .value { font-family: var(--num); font-variant-numeric: tabular-nums; font-weight: 500; line-height: 1; margin-top: 8px; color: var(--band, var(--ink)); transition: color .4s; }
+  .tile .value { font-size: 48px; }
+  .tile.co2 .value { font-size: 76px; letter-spacing: -0.01em; }
+  .value .unit { font-family: var(--font); font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 6px; letter-spacing: 0.04em; }
+  .state { display: inline-block; font-size: 13px; font-weight: 600; color: var(--band, var(--muted)); margin-top: 8px; }
+  .co2 .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+  .co2 .state { font-size: 14px; margin-top: 0; }
+  .nodata .value, .offline .value { color: var(--muted); }
+  .dew { margin-left: 6px; font-weight: 400; color: var(--muted); }
+  .dew b { font-weight: 500; color: var(--ink); }
+  .dew.risk, .dew.risk b { color: var(--cold); } /* 气温和露点差 3 °C 以内，冷表面会结露 */
+
+  /* 刻度轨道：舒适段白，出区段按含义着色；温湿度的渐变由 JS 按季节生成 */
+  .track { position: relative; height: 4px; border-radius: 2px; background: var(--line); margin-top: 14px; }
+  .co2 .track { height: 5px; background: linear-gradient(90deg, var(--zone) 0 25%, var(--fair) 25% 37.5%, var(--high) 37.5% 68.75%, var(--bad) 68.75% 100%); }
+  .track .mark { position: absolute; top: 50%; width: 3px; height: 14px; border-radius: 2px; background: var(--band, var(--ink)); transform: translate(-50%, -50%); box-shadow: 0 0 0 2px var(--surface); transition: left .4s; }
+  .zlab { position: relative; height: 16px; margin-top: 4px; font-size: 11px; color: var(--muted); font-family: var(--num); }
+  .zlab span { position: absolute; top: 0; transform: translateX(-50%); }
+
+  /* 趋势：一条整行的范围工具栏，下面三张卡；已存天数属于设备状态，在固件页 */
+  .trend { margin-top: 20px; }
+  .trend .bar-top { margin-bottom: 12px; }
+  .trend .note { margin: -4px 2px 12px; }
+  .seg { display: inline-flex; background: var(--surface-2); border-radius: 6px; padding: 2px; max-width: 100%; overflow-x: auto; }
+  .seg button { appearance: none; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; padding: 3px 10px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; }
+  #ranges { display: flex; width: 100%; background: var(--surface); }
+  #ranges button { flex: 1; padding: 3px 4px; }
+  #ranges button[aria-pressed="true"] { background: var(--surface-2); }
+  .chart { position: relative; background: var(--surface); border-radius: var(--radius); padding: 12px 16px 8px; margin-top: 12px; }
+  .chart .cap { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .chart .cap b { color: var(--ink); font-weight: 500; font-family: var(--num); font-size: 13px; }
+  .chart .cap .title { display: inline-flex; align-items: center; gap: 6px; }
+  .chart .cap .sw { width: 12px; height: 3px; border-radius: 2px; background: var(--c); }
+  .chart .cap .num { font-size: 12px; }
+  .chart svg { width: 100%; height: 120px; display: block; margin-top: 2px; cursor: crosshair; touch-action: pan-y; }
+  .chart .cursor, .chart .pt { display: none; }
+  .chart.hover .cursor, .chart.hover .pt { display: block; }
+  .chart .plot { position: relative; }
+  .chart .ylab span { position: absolute; left: 4px; transform: translateY(-100%); font-size: 10px; line-height: 1; color: var(--muted); font-family: var(--num); padding-bottom: 2px; }
+  .chart .tip { display: none; position: absolute; top: 6px; pointer-events: none; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; color: var(--muted); font-family: var(--num); }
+  .chart .tip b { color: var(--ink); font-weight: 500; }
+  .chart.hover .tip { display: block; }
+  .chart .x { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-family: var(--num); margin-top: 2px; }
+  .chart .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--muted); }
+
+  /* 设置类页面：细分隔线列表，标题和控件同一行，说明在下一行 */
+  .group { margin-bottom: 20px; }
+  .group h2 { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; margin: 0 0 2px; }
+  .row { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .row .main { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .row .main b { font-weight: 600; white-space: nowrap; }
+  .row .desc { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+  .row .ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .group.disabled .row { opacity: 0.45; pointer-events: none; }
+  input[type="number"] { font: inherit; font-family: var(--num); color: var(--ink); background: var(--surface-2); border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; width: 76px; font-variant-numeric: tabular-nums; }
+  .unit-in { font-size: 13px; color: var(--muted); }
+  .btn { font: inherit; font-size: 14px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); border-radius: 6px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
+  .btn:disabled { opacity: 0.5; cursor: default; }
+  .switch { position: relative; width: 44px; height: 26px; border-radius: 13px; background: var(--line); border: 0; cursor: pointer; padding: 0; transition: background .15s; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); transition: transform .15s; }
+  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-checked="true"]::after { background: var(--accent-ink); transform: translateX(18px); }
+  .note { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 14px; padding: 10px 0 12px; margin: 0; border-bottom: 1px solid var(--line); }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; font-family: var(--num); font-variant-numeric: tabular-nums; }
+  .upload { display: grid; grid-template-columns: auto 1fr; gap: 10px 12px; align-items: center; padding: 12px 0; }
+  .file { font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .upload .primary { grid-column: 1 / -1; }
+  @media (min-width: 600px) { .upload { grid-template-columns: auto 1fr auto; } .upload .primary { grid-column: auto; } }
+  .bar { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; margin: 4px 0 8px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .status { font-size: 13px; color: var(--muted); padding-bottom: 12px; }
+  .status.ok { color: var(--online); }
+  .status.err { color: var(--bad); }
+
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; }
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 480px) {
+    .tile.co2 .value { font-size: 64px; }
+    .tile .value { font-size: 40px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ESP32-C3 环境小站</h1>
+    <span class="link" id="link"><i class="dot"></i><span id="age">连接中…</span></span>
+    <small class="addr" id="addr"></small>
+  </header>
+
+  <nav role="tablist">
+    <button role="tab" aria-selected="true" data-tab="readings">读数</button>
+    <button role="tab" aria-selected="false" data-tab="settings">设置</button>
+    <button role="tab" aria-selected="false" data-tab="firmware">固件</button>
+    <button role="tab" aria-selected="false" data-tab="network">网络</button>
+  </nav>
+
+  <section id="tab-readings">
+    <div class="grid">
+      <div class="tile co2" id="co2tile">
+        <div class="head">
+          <div>
+            <div class="label">二氧化碳<span class="ext num" id="co2ext"></span></div>
+            <div class="value"><span id="co2">—</span><span class="unit">ppm</span></div>
+          </div>
+          <span class="state" id="co2state">—</span>
+        </div>
+        <div class="track"><i class="mark" id="co2mark" style="left: 0"></i></div>
+        <div class="zlab"><span style="left: 0; transform: none">400</span><span style="left: 25%">800</span><span style="left: 37.5%">1000</span><span style="left: 68.75%">1500</span><span style="left: 100%; transform: translateX(-100%)">2000</span></div>
+      </div>
+      <div class="tile" id="ttile">
+        <div class="label">温度<span class="ext num" id="tempext"></span></div>
+        <div class="value"><span id="temp">—</span><span class="unit">°C</span></div>
+        <div class="state" id="tstate">—</div>
+        <div class="track" id="ttrack"><i class="mark" id="tmark" style="left: 0"></i></div>
+        <div class="zlab" id="tlab"></div>
+      </div>
+      <div class="tile" id="htile">
+        <div class="label">湿度<span class="ext num" id="rhext"></span></div>
+        <div class="value"><span id="rh">—</span><span class="unit">%RH</span></div>
+        <div class="state"><span id="hstate">—</span><span class="dew" id="dewline">· 露点 <b class="num" id="dew">—</b> °C</span></div>
+        <div class="track" id="htrack"><i class="mark" id="hmark" style="left: 0"></i></div>
+        <div class="zlab" id="hlab"></div>
+      </div>
+    </div>
+
+    <div class="trend">
+      <div class="bar-top">
+        <div class="seg" role="group" aria-label="时间范围" id="ranges">
+          <button aria-pressed="true" data-range="1h">1 小时</button>
+          <button aria-pressed="false" data-range="1d">1 天</button>
+          <button aria-pressed="false" data-range="3d">3 天</button>
+          <button aria-pressed="false" data-range="7d">7 天</button>
+          <button aria-pressed="false" data-range="30d">30 天</button>
+          <button aria-pressed="false" data-range="all">全部</button>
+        </div>
+      </div>
+      <p class="note" id="nosync" hidden>设备还没对上时间，暂不记录历史。有外网时会自动对时；没有外网时本页会用你手机的时间帮它校时。</p>
+      <div class="chart" data-key="co2" style="--c: var(--c-co2)">
+        <div class="cap"><span class="title"><i class="sw"></i>二氧化碳 <b></b> ppm</span><span class="num range"></span></div>
+        <div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none"><g class="grid"></g><path class="area" fill="var(--c)" fill-opacity="0.14"></path><path class="line" fill="none" stroke="var(--c)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><circle class="end" r="3" fill="var(--c)"></circle><line class="cursor" y1="0" y2="120" stroke="var(--ink)" stroke-opacity="0.5" stroke-width="1" vector-effect="non-scaling-stroke"></line><circle class="pt" r="4" fill="var(--c)" stroke="var(--bg)" stroke-width="2"></circle></svg><div class="ylab"></div><div class="tip"></div><div class="empty" hidden>暂无数据</div></div>
+        <div class="x"></div>
+      </div>
+      <div class="chart" data-key="temp" style="--c: var(--c-temp)">
+        <div class="cap"><span class="title"><i class="sw"></i>温度 <b></b> °C</span><span class="num range"></span></div>
+        <div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none"><g class="grid"></g><path class="area" fill="var(--c)" fill-opacity="0.14"></path><path class="line" fill="none" stroke="var(--c)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><circle class="end" r="3" fill="var(--c)"></circle><line class="cursor" y1="0" y2="120" stroke="var(--ink)" stroke-opacity="0.5" stroke-width="1" vector-effect="non-scaling-stroke"></line><circle class="pt" r="4" fill="var(--c)" stroke="var(--bg)" stroke-width="2"></circle></svg><div class="ylab"></div><div class="tip"></div><div class="empty" hidden>暂无数据</div></div>
+        <div class="x"></div>
+      </div>
+      <div class="chart" data-key="rh" style="--c: var(--c-rh)">
+        <div class="cap"><span class="title"><i class="sw"></i>湿度 <b></b> %RH</span><span class="num range"></span></div>
+        <div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none"><g class="grid"></g><path class="area" fill="var(--c)" fill-opacity="0.14"></path><path class="line" fill="none" stroke="var(--c)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><circle class="end" r="3" fill="var(--c)"></circle><line class="cursor" y1="0" y2="120" stroke="var(--ink)" stroke-opacity="0.5" stroke-width="1" vector-effect="non-scaling-stroke"></line><circle class="pt" r="4" fill="var(--c)" stroke="var(--bg)" stroke-width="2"></circle></svg><div class="ylab"></div><div class="tip"></div><div class="empty" hidden>暂无数据</div></div>
+        <div class="x"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-settings" hidden>
+    <p class="note">设置断电不丢：传感器校准项存在传感器里，舒适区存在设备里；页面打开时读回当前值。</p>
+    <div class="group" id="scd30group">
+      <h2>二氧化碳校准 · SCD30</h2>
+      <div class="row">
+        <div class="main"><b>自动校准 ASC</b><div class="ctl"><button class="switch" role="switch" aria-checked="false" id="asc" aria-label="自动校准"></button></div></div>
+        <p class="desc">开启后需连续通电 7 天、每天至少 1 小时接触室外空气，之后自动跟踪漂移。</p>
+      </div>
+      <div class="row">
+        <div class="main"><b>手动校准 FRC</b><div class="ctl"><input type="number" id="frc" value="420" min="400" max="2000" step="1"><span class="unit-in">ppm</span><button class="btn" id="frcbtn">校准</button></div></div>
+        <p class="desc">以当前读数为此浓度校准，会覆盖自动校准学到的参数。先把设备放到室外或开窗通风 3 分钟以上，读数稳定后再点。室外约 420 ppm。</p>
+      </div>
+      <div class="row">
+        <div class="main"><b>海拔</b><div class="ctl"><input type="number" id="alt" value="0" min="0" max="5000" step="10"><span class="unit-in">m</span><button class="btn" id="altbtn">保存</button></div></div>
+        <p class="desc">读数随气压变化，每 100 m 偏差约 1%。海平面附近填 0。</p>
+      </div>
+    </div>
+    <div class="group">
+      <h2>舒适区</h2>
+      <div class="row">
+        <div class="main"><b>判断标准</b><div class="ctl"><div class="seg" role="group" aria-label="季节" id="seasons"><button aria-pressed="true" data-season="auto">自动</button><button aria-pressed="false" data-season="summer">夏季</button><button aria-pressed="false" data-season="winter">冬季</button></div></div></div>
+        <p class="desc">按 GB/T 18883-2022：夏季 22–28 °C、40–80%，冬季 16–24 °C、30–60%。自动时 5–10 月按夏季。当前：<span id="zonecap"></span></p>
+      </div>
+    </div>
+    <div class="group">
+      <h2>湿度传感器 · SHT41</h2>
+      <div class="row">
+        <div class="main"><b>除湿加热</b><div class="ctl"><button class="btn" id="heat">加热 1 秒</button></div></div>
+        <p class="desc">结露或长期高湿后用，加热 1 秒恢复湿度精度，之后几十秒读数偏高。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-firmware" hidden>
+    <div class="group">
+      <h2>当前固件</h2>
+      <dl class="kv">
+        <dt>版本</dt><dd id="version"></dd>
+        <dt>编译</dt><dd id="built"></dd>
+        <dt>分区</dt><dd id="partition"></dd>
+        <dt>设备时间</dt><dd id="devtime"></dd>
+        <dt>已运行</dt><dd id="uptime"></dd>
+        <dt>空闲内存</dt><dd id="heap"></dd>
+        <dt>历史数据</dt><dd id="hist"></dd>
+      </dl>
+    </div>
+    <div class="group">
+      <h2>更新</h2>
+      <div class="upload">
+        <input type="file" id="file" accept=".bin" hidden>
+        <button class="btn" id="pick">选择固件</button>
+        <span class="file" id="fname">未选择</span>
+        <button class="btn primary" id="flash" disabled>上传并重启</button>
+      </div>
+      <div class="bar"><i id="prog"></i></div>
+      <div class="status" id="ostatus">新固件连上 Wi-Fi 后才算确认，否则下次复位自动回滚到当前版本。</div>
+    </div>
+  </section>
+
+  <section id="tab-network" hidden>
+    <div class="group">
+      <h2>当前连接</h2>
+      <dl class="kv">
+        <dt>网络</dt><dd id="ssid"></dd>
+        <dt>地址</dt><dd id="netaddr"></dd>
+        <dt>信号</dt><dd id="rssi"></dd>
+      </dl>
+    </div>
+    <p class="note">多组网络与热点配网尚未实现，目前凭据在编译时配置。</p>
+  </section>
+
+  <div class="toast" id="toast"></div>
+</main>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  // ---- 请求：读 2 秒超时、写 10 秒，非 2xx 抛出服务端给的原因
+  async function request(url, body) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), body === undefined ? 2000 : 10000);
+    try {
+      const r = await fetch(url, { method: body === undefined ? 'GET' : 'POST', body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)), cache: 'no-store', signal: ctl.signal });
+      const text = await r.text();
+      if (!r.ok) throw new Error(text || r.statusText);
+      return text;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const getJSON = async (url) => JSON.parse(await request(url));
+
+  // ---- 标签页
+  document.querySelectorAll('nav [role="tab"]').forEach((b) => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('nav [role="tab"]').forEach((x) => x.setAttribute('aria-selected', x === b));
+      ['readings', 'settings', 'firmware', 'network'].forEach((t) => { $('tab-' + t).hidden = t !== b.dataset.tab; });
+      if (b.dataset.tab === 'settings') loadSettings();
+    });
+  });
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  // ---- 数字滚动到新值
+  function setNum(el, target, decimals) {
+    if (target == null) { el.textContent = '—'; el._v = null; return; }
+    const from = el._v == null || reduced ? target : el._v, t0 = performance.now();
+    el._v = target;
+    (function step(now) {
+      const k = Math.min((now - t0) / 300, 1), v = from + (target - from) * (1 - Math.pow(1 - k, 3));
+      el.textContent = v.toFixed(decimals);
+      if (k < 1) requestAnimationFrame(step);
+    })(t0);
+  }
+
+  // ---- 档位：二氧化碳单边，温湿度双边舒适区（GB/T 18883-2022，分季节）；正常状态一律白色
+  const C = { ok: 'var(--ink)', fair: 'var(--fair)', high: 'var(--high)', bad: 'var(--bad)', muted: 'var(--muted)' };
+  const ZONES = { summer: { t: [22, 28], h: [40, 80] }, winter: { t: [16, 24], h: [30, 60] } };
+  let season = 'auto';
+  function zone() {
+    if (season !== 'auto') return ZONES[season];
+    const m = new Date().getMonth() + 1;
+    return m >= 5 && m <= 10 ? ZONES.summer : ZONES.winter;
+  }
+  function co2State(v) {
+    if (v < 800) return ['良好', C.ok];
+    if (v < 1000) return ['一般', C.fair];
+    if (v < 1500) return ['偏高', C.high];
+    return ['请通风', C.bad];
+  }
+  // 温度：冷端蓝、热端暖色；湿度：干端暖色、湿端蓝。舒适都是白
+  const TEMP_COLORS = ['var(--cold)', 'var(--cool)', C.ok, C.fair, C.high];
+  const RH_COLORS = [C.high, C.fair, C.ok, 'var(--cool)', 'var(--cold)'];
+  function tempState(v) {
+    const [lo, hi] = zone().t;
+    if (v < lo - 2) return ['偏冷', TEMP_COLORS[0]];
+    if (v < lo) return ['稍冷', TEMP_COLORS[1]];
+    if (v <= hi) return ['舒适', TEMP_COLORS[2]];
+    if (v <= hi + 2) return ['稍热', TEMP_COLORS[3]];
+    return ['偏热', TEMP_COLORS[4]];
+  }
+  function rhState(v) {
+    const [lo, hi] = zone().h;
+    if (v < lo - 10) return ['太干', RH_COLORS[0]];
+    if (v < lo) return ['偏干', RH_COLORS[1]];
+    if (v <= hi) return ['舒适', RH_COLORS[2]];
+    if (v <= hi + 10) return ['偏湿', RH_COLORS[3]];
+    return ['太湿', RH_COLORS[4]];
+  }
+  const pct = (v, lo, hi) => (Math.min(Math.max((v - lo) / (hi - lo), 0), 1) * 100) + '%';
+  // 温度轨道 = 舒适区两边各留 6 °C；湿度轨道 0–100。标注的是舒适区边界，不是轨道两端
+  function tempTrack() { const [lo, hi] = zone().t; return [lo - 6, hi + 6]; }
+  // 轨道五段，颜色和状态词一一对应，舒适段用 --zone
+  function bands(lo, hi, margin, tlo, thi, colors) {
+    const c = colors.map((x, i) => i === 2 ? 'var(--zone)' : x), p = (v) => pct(v, tlo, thi);
+    return 'linear-gradient(90deg, ' + c[0] + ' 0 ' + p(lo - margin) + ', ' + c[1] + ' ' + p(lo - margin) + ' ' + p(lo) + ', ' + c[2] + ' ' + p(lo) + ' ' + p(hi) + ', ' + c[3] + ' ' + p(hi) + ' ' + p(hi + margin) + ', ' + c[4] + ' ' + p(hi + margin) + ' 100%)';
+  }
+  function drawZones() {
+    const z = zone(), [tlo, thi] = tempTrack();
+    $('ttrack').style.background = bands(z.t[0], z.t[1], 2, tlo, thi, TEMP_COLORS);
+    $('tlab').innerHTML = z.t.map((v) => '<span style="left:' + pct(v, tlo, thi) + '">' + v + '</span>').join('');
+    $('htrack').style.background = bands(z.h[0], z.h[1], 10, 0, 100, RH_COLORS);
+    $('hlab').innerHTML = z.h.map((v) => '<span style="left:' + v + '%">' + v + '</span>').join('');
+    $('zonecap').textContent = (z === ZONES.summer ? '夏季' : '冬季') + ' ' + z.t[0] + '–' + z.t[1] + ' °C，' + z.h[0] + '–' + z.h[1] + '%';
+  }
+
+  function show(tile, stateEl, state) {
+    tile.style.setProperty('--band', state[1]);
+    stateEl.textContent = state[0];
+  }
+  let latest = null;
+  function render(r) {
+    latest = r;
+    const co2 = r.co2_ppm, tile = $('co2tile');
+    tile.classList.toggle('nodata', co2 == null);
+    setNum($('co2'), co2, 0);
+    if (co2 == null) {
+      tile.style.setProperty('--band', C.muted);
+      $('co2state').textContent = '未接传感器'; $('co2mark').style.left = '0';
+    } else {
+      show(tile, $('co2state'), co2State(co2));
+      $('co2mark').style.left = pct(co2, 400, 2000);
+    }
+    setNum($('temp'), r.temp_c, 1);
+    setNum($('rh'), r.rh, 0);
+    if (r.temp_c != null) { show($('ttile'), $('tstate'), tempState(r.temp_c)); const [tlo, thi] = tempTrack(); $('tmark').style.left = pct(r.temp_c, tlo, thi); }
+    if (r.rh != null) { show($('htile'), $('hstate'), rhState(r.rh)); $('hmark').style.left = pct(r.rh, 0, 100); }
+    // 露点：Magnus 公式；和气温差 3 °C 以内，冷表面会结露
+    const has = r.temp_c != null && r.rh != null;
+    const g = has ? Math.log(r.rh / 100) + 17.62 * r.temp_c / (243.12 + r.temp_c) : 0;
+    const dew = has ? 243.12 * g / (17.62 - g) : null;
+    setNum($('dew'), dew, 1);
+    $('dewline').classList.toggle('risk', has && r.temp_c - dew < 3);
+  }
+
+  // ---- 读数：每秒轮询
+  let lastOk = 0;
+  async function poll() {
+    try { const r = await getJSON('/api/readings'); lastOk = Date.now(); render(r); } catch (e) { /* 断线由 tick 显示 */ }
+  }
+  function tick() {
+    if (!lastOk) return;
+    const age = Math.round((Date.now() - lastOk) / 1000), link = $('link'), off = age >= 5;
+    link.classList.toggle('offline', off);
+    document.querySelectorAll('.tile').forEach((t) => t.classList.toggle('offline', off));
+    $('age').textContent = off ? '连接中断 · ' + age + ' 秒前' : '实时';
+  }
+
+  // ---- 状态：头部地址、固件页、网络页、对时
+  function fmtTime(sec) {
+    const d = new Date(sec * 1000);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+  function fmtUptime(s) {
+    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return (d ? d + ' 天 ' : '') + (d || h ? h + ' 小时 ' : '') + m + ' 分';
+  }
+  let timePushed = false;
+  async function loadStatus() {
+    let s;
+    try { s = await getJSON('/api/status'); } catch (e) { return; }
+    $('addr').textContent = s.name + '.local · ' + s.ip;
+    $('version').textContent = s.version; $('built').textContent = s.built; $('partition').textContent = s.partition;
+    $('devtime').textContent = fmtTime(s.time) + ' · ' + (s.time_source === 'sntp' ? '已对时（SNTP）' : s.time_source === 'browser' ? '已对时（手机校时）' : '未对时');
+    $('uptime').textContent = fmtUptime(s.uptime_s);
+    $('heap').textContent = Math.round(s.free_heap / 1024) + ' KB';
+    $('hist').textContent = '已存 ' + s.history_days + ' 天 · 剩余 ' + (s.history_max_days - s.history_days) + ' 天';
+    $('ssid').textContent = s.ssid || '未连接'; $('netaddr').textContent = s.name + '.local · ' + s.ip;
+    $('rssi').textContent = s.rssi ? '−' + Math.abs(s.rssi) + ' dBm，' + (s.rssi > -60 ? '良好' : s.rssi > -70 ? '一般' : '弱') : '—';
+    $('nosync').hidden = s.time_source != null;
+    if (s.time_source == null && !timePushed) {
+      timePushed = true;
+      try { await request('/api/time', String(Math.floor(Date.now() / 1000))); toast('已用本机时间为设备校时'); loadStatus(); } catch (e) { timePushed = false; /* 下次状态刷新再试 */ }
+    }
+    return s;
+  }
+
+  // ---- 近 24 小时极值：窗口固定，给"现在"一个参照
+  async function loadExtremes() {
+    let h;
+    try { h = await getJSON('/api/history?range=1d'); } catch (e) { return; }
+    [['co2', 0], ['temp', 1], ['rh', 0]].forEach(([k, d]) => {
+      const vs = h[k].filter((v) => v != null);
+      $(k + 'ext').textContent = vs.length ? '24h ' + Math.min(...vs).toFixed(d) + '–' + Math.max(...vs).toFixed(d) : '';
+    });
+  }
+
+  // ---- 趋势
+  let range = '1h', shown = [];
+  function xLabel(t) {
+    const d = new Date(t);
+    if (range !== '1h' && range !== '1d') return (d.getMonth() + 1) + '/' + d.getDate();
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  async function loadTrend() {
+    let h;
+    try { h = await getJSON('/api/history?range=' + range); } catch (e) { return; }
+    shown = h.co2.map((v, i) => ({ t: (h.t0 + i * h.step) * 1000, co2: v, temp: h.temp[i], rh: h.rh[i] }));
+    document.querySelectorAll('.chart').forEach((c) => {
+      const key = c.dataset.key, fmt = key === 'co2' ? (v) => Math.round(v) : (v) => v.toFixed(1);
+      const vs = shown.map((p) => p[key]), have = vs.filter((v) => v != null);
+      c.querySelector('.empty').hidden = have.length > 0;
+      if (have.length === 0) { c.querySelector('.line').setAttribute('d', ''); c.querySelector('.area').setAttribute('d', ''); c.querySelector('.grid').innerHTML = ''; c.querySelector('.ylab').innerHTML = ''; c.querySelector('.cap b').textContent = '—'; c.querySelector('.range').textContent = ''; c.querySelector('.x').innerHTML = ''; c._xy = null; return; }
+      const lo = Math.min(...have), hi = Math.max(...have);
+      // 刻度取 1/2/5 的整数倍，网格线落在整数值上
+      const raw = (hi - lo || 1) / 3, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+      const stepY = [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw);
+      const y0 = Math.floor((lo - stepY * 0.2) / stepY) * stepY, y1 = Math.ceil((hi + stepY * 0.2) / stepY) * stepY;
+      const w = 600, h2 = 120, n = vs.length;
+      const yOf = (v) => h2 - 3 - (v - y0) / (y1 - y0) * (h2 - 6);
+      const xy = vs.map((v, i) => v == null ? null : [i / (n - 1) * w, yOf(v)]);
+      // 有空桶的地方断开线段，面积按段填充
+      let line = '', area = '', open = false;
+      xy.forEach((p, i) => {
+        if (p == null) { if (open) { area += ' L' + xy[i - 1][0].toFixed(1) + ' ' + h2 + ' Z'; open = false; } return; }
+        const seg = (open ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1);
+        line += ' ' + seg;
+        area += open ? ' ' + seg : ' M' + p[0].toFixed(1) + ' ' + h2 + ' ' + seg.replace('M', 'L');
+        open = true;
+      });
+      if (open) area += ' L' + xy[n - 1][0].toFixed(1) + ' ' + h2 + ' Z';
+      c.querySelector('.line').setAttribute('d', line.trim());
+      c.querySelector('.area').setAttribute('d', area.trim());
+      let last = n - 1; while (xy[last] == null) last--;
+      c.querySelector('.end').setAttribute('cx', xy[last][0]); c.querySelector('.end').setAttribute('cy', xy[last][1]);
+      c._xy = xy; c._vs = vs;
+      const ticks = [];
+      for (let v = y0 + stepY; v < y1 - stepY * 0.01; v += stepY) ticks.push(v);
+      const fmtTick = (v) => stepY >= 1 ? Math.round(v) : v.toFixed(1);
+      c.querySelector('.grid').innerHTML = ticks.map((v) => '<line x1="0" x2="600" y1="' + yOf(v).toFixed(1) + '" y2="' + yOf(v).toFixed(1) + '" stroke="var(--line)" stroke-opacity="0.6" stroke-width="1" vector-effect="non-scaling-stroke"/>').join('');
+      c.querySelector('.ylab').innerHTML = ticks.map((v) => '<span style="top:' + (yOf(v) / h2 * 100).toFixed(2) + '%">' + fmtTick(v) + '</span>').join('');
+      c.querySelector('.cap b').textContent = fmt(vs[last]);
+      c.querySelector('.range').textContent = '最低 ' + fmt(lo) + ' · 最高 ' + fmt(hi);
+      const xn = 4, xs = [];
+      for (let i = 0; i <= xn; i++) xs.push(xLabel(shown[Math.round(i / xn * (n - 1))].t));
+      c.querySelector('.x').innerHTML = xs.map((s) => '<span>' + s + '</span>').join('');
+    });
+  }
+
+  // 光标：三张图共用时间轴，在任一张上移动都同步显示
+  const charts = document.querySelectorAll('.chart');
+  const units = { co2: 'ppm', temp: '°C', rh: '%RH' };
+  function tipTime(t) {
+    const d = new Date(t);
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function hover(clientX, svg) {
+    if (!shown.length) return;
+    const box = svg.getBoundingClientRect();
+    const i = Math.round(Math.min(Math.max((clientX - box.left) / box.width, 0), 1) * (shown.length - 1));
+    charts.forEach((c) => {
+      if (!c._xy) return;
+      const key = c.dataset.key, fmt = key === 'co2' ? (v) => Math.round(v) : (v) => v.toFixed(1);
+      const x = i / (shown.length - 1) * 600, p = c._xy[i];
+      c.classList.add('hover');
+      c.querySelector('.cursor').setAttribute('x1', x); c.querySelector('.cursor').setAttribute('x2', x);
+      c.querySelector('.pt').style.display = p ? '' : 'none';
+      if (p) { c.querySelector('.pt').setAttribute('cx', p[0]); c.querySelector('.pt').setAttribute('cy', p[1]); }
+      const tip = c.querySelector('.tip');
+      tip.innerHTML = tipTime(shown[i].t) + ' · <b>' + (p ? fmt(c._vs[i]) : '无数据') + '</b> ' + (p ? units[key] : '');
+      const px = x / 600 * box.width;
+      tip.style.left = ''; tip.style.right = '';
+      if (px > box.width * 0.6) tip.style.right = (box.width - px + 10) + 'px'; else tip.style.left = (px + 10) + 'px';
+    });
+  }
+  function leave() { charts.forEach((c) => c.classList.remove('hover')); }
+  charts.forEach((c) => {
+    const svg = c.querySelector('svg');
+    svg.addEventListener('mousemove', (e) => hover(e.clientX, svg));
+    svg.addEventListener('mouseleave', leave);
+    svg.addEventListener('touchstart', (e) => hover(e.touches[0].clientX, svg), { passive: true });
+    svg.addEventListener('touchmove', (e) => hover(e.touches[0].clientX, svg), { passive: true });
+    svg.addEventListener('touchend', leave);
+  });
+  document.querySelectorAll('#ranges button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('#ranges button').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    range = b.dataset.range; loadTrend();
+  }));
+
+  // ---- 设置
+  function setSeason(s) {
+    season = s;
+    document.querySelectorAll('#seasons button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.season === s));
+    drawZones();
+    if (latest) render(latest);
+  }
+  async function loadSettings() {
+    let s;
+    try { s = await getJSON('/api/settings'); } catch (e) { toast('读取设置失败：' + e.message); return; }
+    $('scd30group').classList.toggle('disabled', s.scd30 == null);
+    if (s.scd30) { $('asc').setAttribute('aria-checked', s.scd30.asc); $('alt').value = s.scd30.altitude_m; }
+    setSeason(s.season);
+  }
+  async function saveSettings(patch, done) {
+    try { const s = JSON.parse(await request('/api/settings', patch)); toast(done); return s; } catch (e) { toast('保存失败：' + e.message); loadSettings(); }
+  }
+  document.querySelectorAll('#seasons button').forEach((b) => b.addEventListener('click', async () => {
+    const s = await saveSettings({ season: b.dataset.season }, '舒适区已更新');
+    if (s) setSeason(s.season);
+  }));
+  $('asc').addEventListener('click', async () => {
+    const on = $('asc').getAttribute('aria-checked') !== 'true';
+    const s = await saveSettings({ asc: on }, on ? '自动校准已开启，7 天后生效' : '自动校准已关闭');
+    if (s && s.scd30) $('asc').setAttribute('aria-checked', s.scd30.asc);
+  });
+  $('altbtn').addEventListener('click', () => saveSettings({ altitude_m: Number($('alt').value) }, '海拔已保存'));
+  $('frcbtn').addEventListener('click', async () => {
+    const ppm = Number($('frc').value);
+    if (!confirm('以当前读数为 ' + ppm + ' ppm 校准？这会覆盖自动校准学到的参数。')) return;
+    try { await request('/api/scd30/frc', { ppm }); toast('已校准'); } catch (e) { toast('校准失败：' + e.message); }
+  });
+  $('heat').addEventListener('click', async () => {
+    $('heat').disabled = true; $('heat').textContent = '加热中…';
+    try { await request('/api/sht4x/heat', ''); toast('加热完成，读数几十秒后恢复正常'); } catch (e) { toast('加热失败：' + e.message); }
+    $('heat').disabled = false; $('heat').textContent = '加热 1 秒';
+  });
+
+  // ---- 固件更新
+  $('pick').addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', () => {
+    const f = $('file').files[0];
+    $('fname').textContent = f ? f.name + ' · ' + (f.size / 1048576).toFixed(2) + ' MB' : '未选择';
+    $('flash').disabled = !f;
+  });
+  $('flash').addEventListener('click', () => {
+    const f = $('file').files[0], st = $('ostatus'), bar = $('prog');
+    if (!f) return;
+    $('flash').disabled = true; st.className = 'status'; st.textContent = '上传中…'; bar.style.width = '0';
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/ota');
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.style.width = (e.loaded / e.total * 100) + '%'; };
+    xhr.onerror = () => { st.className = 'status err'; st.textContent = '上传失败：连接中断'; $('flash').disabled = false; };
+    xhr.onload = async () => {
+      if (xhr.status !== 200) { st.className = 'status err'; st.textContent = '上传失败：' + xhr.responseText; $('flash').disabled = false; return; }
+      st.textContent = '写入完成，设备正在重启，等待它回来…';
+      const deadline = Date.now() + 60000;
+      let s = null;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 2000));
+        s = await loadStatus();
+        if (s && s.uptime_s < 60) break;
+        s = null;
+      }
+      st.className = s ? 'status ok' : 'status err';
+      st.textContent = s ? '已更新到 ' + s.version + '，运行分区 ' + s.partition + '。' : '设备没有回来，请检查串口或电源。';
+      $('flash').disabled = false; bar.style.width = '0';
+    };
+    xhr.send(f);
+  });
+
+  // ---- 启动
+  drawZones();
+  poll(); loadStatus(); loadTrend(); loadExtremes(); loadSettings();
+  setInterval(poll, 1000); setInterval(tick, 500); setInterval(loadStatus, 30000); setInterval(loadTrend, 60000); setInterval(loadExtremes, 300000);
+})();
+</script>
+</body>
+</html>

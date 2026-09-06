@@ -26,6 +26,10 @@ I2C 总线 100 kHz：
 
 STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在本地 `sdkconfig`；SSID 留空则 Wi-Fi 不启动。掉线自动重连。主机名和 mDNS 名都是设备名，默认 `envmon`，可用 `envmon.local` 访问。
 
+## 网页
+
+浏览器打开 `http://envmon.local/`（或设备 IP）：读数与趋势、传感器设置、固件更新、网络状态，手机和电脑都可用。页面是单个 HTML 嵌在固件里，不依赖外网；数字字体是 Barlow Semi Condensed 的子集（OFL，许可见 `components/webui/www/OFL-Barlow.txt`），屏幕将来用同一字体。
+
 ## HTTP 接口
 
 `GET /api/readings` 返回最新读数，缺失值为 `null`：
@@ -76,7 +80,7 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 - `components/ble_adv/`：NimBLE 广播，只启用 broadcaster 角色。
 - `components/devtime/`：SNTP 对时与浏览器校时。
 - `components/history/`：历史样本的存储与查询，littlefs 是 `joltwallet/littlefs` 管理组件。
-- `components/webui/`：HTTP 服务。
+- `components/webui/`：HTTP 服务和网页，`www/` 里的页面与字体经 EMBED_FILES 编译进固件。
 - `components/wifi/`：Wi-Fi STA 连接与 mDNS，mDNS 是 `espressif/mdns` 管理组件，版本锁在 `dependencies.lock`。
 
 ## 命令
