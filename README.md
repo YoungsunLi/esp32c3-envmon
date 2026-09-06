@@ -26,12 +26,21 @@ I2C 总线 100 kHz：
 
 STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在本地 `sdkconfig`；SSID 留空则 Wi-Fi 不启动。掉线自动重连。主机名和 mDNS 名都是设备名，默认 `envmon`，可用 `envmon.local` 访问。
 
+## HTTP 接口
+
+`GET /api/readings` 返回最新读数，缺失值为 `null`：
+
+```
+{"temp_c":27.84,"rh":60.8,"co2_ppm":1220}
+```
+
 ## 代码结构
 
 - `main/`：装配层，启动各输出，循环读传感器写进 readings。
 - `components/readings/`：最新一组读数，传感器写、各输出读，输出方不依赖具体传感器。
 - `components/sensors/`：传感器驱动，对外头文件在 `include/`，`sensirion.c` 是两颗 Sensirion 芯片共用的帧解析。
 - `components/ble_adv/`：NimBLE 广播，只启用 broadcaster 角色。
+- `components/webui/`：HTTP 服务。
 - `components/wifi/`：Wi-Fi STA 连接与 mDNS，mDNS 是 `espressif/mdns` 管理组件，版本锁在 `dependencies.lock`。
 
 ## 命令

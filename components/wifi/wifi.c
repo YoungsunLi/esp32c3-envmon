@@ -22,11 +22,11 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     ESP_ERROR_CHECK(esp_wifi_connect());
 }
 
-void wifi_start(void)
+bool wifi_start(void)
 {
     if (CONFIG_ENVMON_WIFI_SSID[0] == '\0') {
         ESP_LOGW(TAG, "no SSID configured (menuconfig > envmon), Wi-Fi stays off");
-        return;
+        return false;
     }
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -46,4 +46,5 @@ void wifi_start(void)
 
     ESP_ERROR_CHECK(mdns_init());
     ESP_ERROR_CHECK(mdns_hostname_set(CONFIG_ENVMON_DEVICE_NAME));
+    return true;
 }
