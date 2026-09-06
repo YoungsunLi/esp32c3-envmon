@@ -2,6 +2,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,7 @@
 #include "cJSON.h"
 #include "comfort.h"
 #include "devtime.h"
+#include "display.h"
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
 #include "esp_netif.h"
@@ -224,15 +226,64 @@ static esp_err_t send_settings(httpd_req_t *req)
     if (err == ESP_OK) {
         snprintf(scd30, sizeof scd30, "{\"asc\":%s,\"altitude_m\":%u}", s.asc ? "true" : "false", s.altitude_m);
     }
-    char body[96];
-    snprintf(body, sizeof body, "{\"scd30\":%s,\"season\":\"%s\"}", scd30, SEASONS[comfort_season()]);
+    display_settings_t d = display_get();
+    char body[256];
+    snprintf(body, sizeof body,
+             "{\"scd30\":%s,\"season\":\"%s\",\"screen\":{\"on\":%s,\"brightness\":%u,\"night_brightness\":%u,\"night_from\":%u,\"night_to\":%u,"
+             "\"flip\":%s,\"invert\":%s}}",
+             scd30, SEASONS[comfort_season()], d.on ? "true" : "false", d.brightness, d.night_brightness, d.night_from, d.night_to,
+             d.flip ? "true" : "false", d.invert ? "true" : "false");
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
-// 请求体 JSON，字段都可选：asc（布尔）、altitude_m（0~5000）、season（auto|summer|winter）
+// 屏幕设置的字段，都可选；不合法返回原因，没有屏幕字段时 changed 为 false
+static const char *parse_screen(cJSON *json, display_settings_t *d, bool *changed)
+{
+    static const struct {
+        const char *key;
+        uint8_t max;
+        size_t offset;
+    } NUMBERS[] = {{"brightness", 100, offsetof(display_settings_t, brightness)},
+                   {"night_brightness", 100, offsetof(display_settings_t, night_brightness)},
+                   {"night_from", 23, offsetof(display_settings_t, night_from)},
+                   {"night_to", 23, offsetof(display_settings_t, night_to)}};
+    static const struct {
+        const char *key;
+        size_t offset;
+    } BOOLS[] = {{"on", offsetof(display_settings_t, on)}, {"flip", offsetof(display_settings_t, flip)}, {"invert", offsetof(display_settings_t, invert)}};
+    static char reason[48];
+    *changed = false;
+    for (size_t i = 0; i < sizeof NUMBERS / sizeof NUMBERS[0]; i++) {
+        cJSON *v = cJSON_GetObjectItem(json, NUMBERS[i].key);
+        if (v == NULL) {
+            continue;
+        }
+        if (!cJSON_IsNumber(v) || v->valueint < 0 || v->valueint > NUMBERS[i].max) {
+            snprintf(reason, sizeof reason, "%s must be 0~%u", NUMBERS[i].key, NUMBERS[i].max);
+            return reason;
+        }
+        *(uint8_t *)((char *)d + NUMBERS[i].offset) = v->valueint;
+        *changed = true;
+    }
+    for (size_t i = 0; i < sizeof BOOLS / sizeof BOOLS[0]; i++) {
+        cJSON *v = cJSON_GetObjectItem(json, BOOLS[i].key);
+        if (v == NULL) {
+            continue;
+        }
+        if (!cJSON_IsBool(v)) {
+            snprintf(reason, sizeof reason, "%s must be true or false", BOOLS[i].key);
+            return reason;
+        }
+        *(bool *)((char *)d + BOOLS[i].offset) = cJSON_IsTrue(v);
+        *changed = true;
+    }
+    return NULL;
+}
+
+// 请求体 JSON，字段都可选：asc（布尔）、altitude_m（0~5000）、season（auto|summer|winter），以及屏幕设置的各字段
 static esp_err_t on_settings_post(httpd_req_t *req)
 {
-    char body[128];
+    char body[256];
     cJSON *json = parse_body(req, body, sizeof body);
     if (json == NULL) {
         return ESP_OK;
@@ -263,6 +314,14 @@ static esp_err_t on_settings_post(httpd_req_t *req)
                 bad = NULL;
                 break;
             }
+        }
+    }
+    if (err == ESP_OK && bad == NULL) {
+        display_settings_t d = display_get();
+        bool changed;
+        bad = parse_screen(json, &d, &changed);
+        if (bad == NULL && changed) {
+            err = display_set(d);
         }
     }
     cJSON_Delete(json);

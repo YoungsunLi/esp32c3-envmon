@@ -1,6 +1,7 @@
-// 装配层：初始化 NVS，按顺序启动 BLE、Wi-Fi、对时、HTTP、历史记录、传感器。接线和地址见 README。
+// 装配层：初始化 NVS，按顺序启动 BLE、Wi-Fi、对时、HTTP、历史记录、传感器、屏幕。接线和地址见 README。
 #include "ble_adv.h"
 #include "devtime.h"
+#include "display.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -34,4 +35,5 @@ void app_main(void)
     webui_start();
     history_start();
     sensors_start();
+    display_start();
 }
