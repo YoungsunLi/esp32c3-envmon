@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cJSON.h"
 #include "devtime.h"
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
@@ -17,7 +18,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "history.h"
+#include "nvs.h"
 #include "readings.h"
+#include "sensors.h"
 
 // JSON 没有 NaN，缺失值输出 null
 static const char *number(char out[16], float v, int decimals)
@@ -48,6 +51,33 @@ static esp_err_t send_json(httpd_req_t *req, const char *body, ssize_t len)
 {
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, body, len);
+}
+
+// 读完整个请求体并加结束符；超长或读失败返回 -1
+static int read_body(httpd_req_t *req, char *buf, size_t cap)
+{
+    if (req->content_len >= cap) {
+        return -1;
+    }
+    size_t got = 0;
+    while (got < req->content_len) {
+        int n = httpd_req_recv(req, buf + got, req->content_len - got);
+        if (n <= 0) {
+            return -1;
+        }
+        got += n;
+    }
+    buf[got] = '\0';
+    return got;
+}
+
+// 传感器操作的错误映射：没接 404，其余 500
+static esp_err_t sensor_error(httpd_req_t *req, esp_err_t err)
+{
+    if (err == ESP_ERR_NOT_FOUND) {
+        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "SCD30 not connected");
+    }
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
 }
 
 static esp_err_t on_readings(httpd_req_t *req)
@@ -144,18 +174,135 @@ static esp_err_t on_status(httpd_req_t *req)
 // 请求体是 Unix 秒数，浏览器在没有外网时帮设备校时
 static esp_err_t on_time(httpd_req_t *req)
 {
-    char body[24] = "";
-    int n = httpd_req_recv(req, body, sizeof body - 1);
-    if (n <= 0) {
+    char body[24];
+    if (read_body(req, body, sizeof body) <= 0) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty body");
     }
-    body[n] = '\0';
     long long now = strtoll(body, NULL, 10);
     if (now < 1700000000) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body must be Unix seconds");
     }
     devtime_set(now);
     return httpd_resp_sendstr(req, "ok");
+}
+
+// 季节舒适区存在 NVS：0 自动、1 夏季、2 冬季
+static const char *const SEASONS[] = {"auto", "summer", "winter"};
+
+static uint8_t season_load(void)
+{
+    nvs_handle_t nvs;
+    uint8_t v = 0;
+    if (nvs_open("envmon", NVS_READONLY, &nvs) == ESP_OK) { // 没存过时命名空间不存在，按自动
+        nvs_get_u8(nvs, "season", &v);
+        nvs_close(nvs);
+    }
+    return v;
+}
+
+static esp_err_t season_save(uint8_t v)
+{
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open("envmon", NVS_READWRITE, &nvs);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_u8(nvs, "season", v);
+    if (err == ESP_OK) {
+        err = nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+    return err;
+}
+
+static esp_err_t send_settings(httpd_req_t *req)
+{
+    scd30_settings_t s;
+    esp_err_t err = sensors_scd30_get(&s);
+    if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
+        return sensor_error(req, err);
+    }
+    char scd30[48] = "null";
+    if (err == ESP_OK) {
+        snprintf(scd30, sizeof scd30, "{\"asc\":%s,\"altitude_m\":%u}", s.asc ? "true" : "false", s.altitude_m);
+    }
+    char body[96];
+    snprintf(body, sizeof body, "{\"scd30\":%s,\"season\":\"%s\"}", scd30, SEASONS[season_load()]);
+    return send_json(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
+// 请求体 JSON，字段都可选：asc（布尔）、altitude_m（0~5000）、season（auto|summer|winter）
+static esp_err_t on_settings_post(httpd_req_t *req)
+{
+    char body[128];
+    if (read_body(req, body, sizeof body) < 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too long or missing");
+    }
+    cJSON *json = cJSON_Parse(body);
+    if (json == NULL) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON");
+    }
+    esp_err_t err = ESP_OK;
+    const char *bad = NULL;
+    cJSON *asc = cJSON_GetObjectItem(json, "asc"), *alt = cJSON_GetObjectItem(json, "altitude_m"),
+          *season = cJSON_GetObjectItem(json, "season");
+    if (asc != NULL) {
+        if (!cJSON_IsBool(asc)) {
+            bad = "asc must be true or false";
+        } else {
+            err = sensors_scd30_set_asc(cJSON_IsTrue(asc));
+        }
+    }
+    if (err == ESP_OK && bad == NULL && alt != NULL) {
+        if (!cJSON_IsNumber(alt) || alt->valuedouble < 0 || alt->valuedouble > 5000) {
+            bad = "altitude_m must be 0~5000";
+        } else {
+            err = sensors_scd30_set_altitude(alt->valueint);
+        }
+    }
+    if (err == ESP_OK && bad == NULL && season != NULL) {
+        bad = "season must be auto|summer|winter";
+        for (uint8_t i = 0; cJSON_IsString(season) && i < 3; i++) {
+            if (strcmp(season->valuestring, SEASONS[i]) == 0) {
+                err = season_save(i);
+                bad = NULL;
+                break;
+            }
+        }
+    }
+    cJSON_Delete(json);
+    if (bad != NULL) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, bad);
+    }
+    if (err != ESP_OK) {
+        return sensor_error(req, err);
+    }
+    return send_settings(req);
+}
+
+// 请求体 {"ppm":420}，以当前读数为该浓度做强制校准
+static esp_err_t on_frc(httpd_req_t *req)
+{
+    char body[32];
+    if (read_body(req, body, sizeof body) < 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too long or missing");
+    }
+    cJSON *json = cJSON_Parse(body);
+    cJSON *ppm = cJSON_GetObjectItem(json, "ppm");
+    bool ok = cJSON_IsNumber(ppm) && ppm->valueint >= 400 && ppm->valueint <= 2000;
+    int value = ok ? ppm->valueint : 0;
+    cJSON_Delete(json);
+    if (!ok) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "ppm must be 400~2000");
+    }
+    esp_err_t err = sensors_scd30_frc(value);
+    return err == ESP_OK ? httpd_resp_sendstr(req, "ok") : sensor_error(req, err);
+}
+
+static esp_err_t on_heat(httpd_req_t *req)
+{
+    esp_err_t err = sensors_sht4x_heat();
+    return err == ESP_OK ? httpd_resp_sendstr(req, "ok") : sensor_error(req, err);
 }
 
 // 请求体就是固件镜像，写进另一个 OTA 分区后重启；镜像头部由 esp_ota_write 校验
@@ -204,6 +351,10 @@ void webui_start(void)
         {.uri = "/api/history", .method = HTTP_GET, .handler = on_history},
         {.uri = "/api/status", .method = HTTP_GET, .handler = on_status},
         {.uri = "/api/time", .method = HTTP_POST, .handler = on_time},
+        {.uri = "/api/settings", .method = HTTP_GET, .handler = send_settings},
+        {.uri = "/api/settings", .method = HTTP_POST, .handler = on_settings_post},
+        {.uri = "/api/scd30/frc", .method = HTTP_POST, .handler = on_frc},
+        {.uri = "/api/sht4x/heat", .method = HTTP_POST, .handler = on_heat},
         {.uri = "/api/ota", .method = HTTP_POST, .handler = on_ota},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {

@@ -10,6 +10,9 @@
 #define SCD30_CMD_START_CONTINUOUS_MEASUREMENT 0x0010
 #define SCD30_CMD_GET_DATA_READY 0x0202
 #define SCD30_CMD_READ_MEASUREMENT 0x0300
+#define SCD30_CMD_ALTITUDE 0x5102
+#define SCD30_CMD_FORCED_RECALIBRATION 0x5204
+#define SCD30_CMD_ASC 0x5306
 
 static esp_err_t read_cmd(i2c_master_dev_handle_t dev, uint16_t cmd, uint16_t *words, size_t n)
 {
@@ -37,12 +40,10 @@ esp_err_t scd30_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t *dev)
     if (err != ESP_OK) {
         return err;
     }
-    // 启动命令必须带一个气压参数（mBar）和它的 CRC；没有气压计填 0，传感器改用 NVM 里的海拔补偿。CRC(0x0000) = 0x81
-    static const uint8_t start[] = {SCD30_CMD_START_CONTINUOUS_MEASUREMENT >> 8,
-                                    SCD30_CMD_START_CONTINUOUS_MEASUREMENT & 0xFF, 0x00, 0x00, 0x81};
-    // 上电后最多 2 s 才应答
+    // 启动命令的参数是气压（mBar）；没有气压计填 0，传感器改用 NVM 里的海拔补偿。上电后最多 2 s 才应答
     const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(3000);
-    while ((err = sensirion_write(*dev, start, sizeof start)) != ESP_OK && xTaskGetTickCount() < deadline) {
+    while ((err = sensirion_write_word(*dev, SCD30_CMD_START_CONTINUOUS_MEASUREMENT, 0)) != ESP_OK &&
+           xTaskGetTickCount() < deadline) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     if (err != ESP_OK) {
@@ -71,4 +72,34 @@ esp_err_t scd30_read(i2c_master_dev_handle_t dev, float *co2_ppm, float *temp_c,
     *temp_c = words_to_float(&w[2]);
     *rh = words_to_float(&w[4]);
     return ESP_OK;
+}
+
+esp_err_t scd30_get_asc(i2c_master_dev_handle_t dev, bool *on)
+{
+    uint16_t v;
+    esp_err_t err = read_cmd(dev, SCD30_CMD_ASC, &v, 1);
+    if (err == ESP_OK) {
+        *on = v != 0;
+    }
+    return err;
+}
+
+esp_err_t scd30_set_asc(i2c_master_dev_handle_t dev, bool on)
+{
+    return sensirion_write_word(dev, SCD30_CMD_ASC, on);
+}
+
+esp_err_t scd30_get_altitude(i2c_master_dev_handle_t dev, uint16_t *meters)
+{
+    return read_cmd(dev, SCD30_CMD_ALTITUDE, meters, 1);
+}
+
+esp_err_t scd30_set_altitude(i2c_master_dev_handle_t dev, uint16_t meters)
+{
+    return sensirion_write_word(dev, SCD30_CMD_ALTITUDE, meters);
+}
+
+esp_err_t scd30_force_recalibration(i2c_master_dev_handle_t dev, uint16_t ppm)
+{
+    return sensirion_write_word(dev, SCD30_CMD_FORCED_RECALIBRATION, ppm);
 }

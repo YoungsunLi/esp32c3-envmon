@@ -44,6 +44,18 @@ STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在
 
 `POST /api/time` 请求体为 Unix 秒数，没有外网时由浏览器校时。
 
+`GET /api/settings` 返回 SCD30 的自动校准与海拔（没接时为 `null`）和季节舒适区：
+
+```
+{"scd30":{"asc":false,"altitude_m":0},"season":"auto"}
+```
+
+`POST /api/settings` 请求体为同样结构的 JSON，字段都可选：`asc`、`altitude_m`（0~5000）、`season`（`auto` / `summer` / `winter`）。前两项写进 SCD30 自己的 NVM，季节存设备 NVS。
+
+`POST /api/scd30/frc` 请求体 `{"ppm":420}`，以当前读数为该浓度做强制校准，会覆盖自动校准学到的参数。
+
+`POST /api/sht4x/heat` 给 SHT41 加热 1 秒恢复湿度精度，期间读数暂停。
+
 `POST /api/ota` 请求体为固件镜像，写入后重启。新固件连上 Wi-Fi 才确认有效，否则下次复位回滚到旧版：
 
 ```
@@ -58,9 +70,9 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 
 ## 代码结构
 
-- `main/`：装配层，启动各输出，循环读传感器写进 readings。
+- `main/`：装配层，按顺序启动各组件。
 - `components/readings/`：最新一组读数，传感器写、各输出读，输出方不依赖具体传感器。
-- `components/sensors/`：传感器驱动，对外头文件在 `include/`，`sensirion.c` 是两颗 Sensirion 芯片共用的帧解析。
+- `components/sensors/`：传感器驱动和读取任务，对外头文件在 `include/`；`sensors.c` 建总线、每秒读一次写进 readings、提供设置接口，`sensirion.c` 是两颗 Sensirion 芯片共用的帧格式。
 - `components/ble_adv/`：NimBLE 广播，只启用 broadcaster 角色。
 - `components/devtime/`：SNTP 对时与浏览器校时。
 - `components/history/`：历史样本的存储与查询，littlefs 是 `joltwallet/littlefs` 管理组件。

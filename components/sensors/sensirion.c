@@ -23,6 +23,13 @@ esp_err_t sensirion_write(i2c_master_dev_handle_t dev, const uint8_t *cmd, size_
     return i2c_master_transmit(dev, cmd, cmd_len, XFER_TIMEOUT_MS);
 }
 
+esp_err_t sensirion_write_word(i2c_master_dev_handle_t dev, uint16_t cmd, uint16_t arg)
+{
+    uint8_t frame[5] = {cmd >> 8, cmd, arg >> 8, arg};
+    frame[4] = crc8(&frame[2]);
+    return sensirion_write(dev, frame, sizeof frame);
+}
+
 esp_err_t sensirion_read(i2c_master_dev_handle_t dev, const uint8_t *cmd, size_t cmd_len, uint32_t delay_us,
                          uint16_t *words, size_t n)
 {
