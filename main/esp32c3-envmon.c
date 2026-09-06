@@ -1,7 +1,8 @@
-// 装配层：启动 BLE、Wi-Fi、HTTP，然后在主任务里循环读传感器写进 readings。接线和地址见 README。
+// 装配层：启动 BLE、Wi-Fi、对时、HTTP、历史记录，然后在主任务里循环读传感器写进 readings。接线和地址见 README。
 #include <math.h>
 
 #include "ble_adv.h"
+#include "devtime.h"
 #include "driver/i2c_master.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -9,6 +10,7 @@
 #include "esp_ota_ops.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "history.h"
 #include "nvs_flash.h"
 #include "readings.h"
 #include "scd30.h"
@@ -78,7 +80,9 @@ void app_main(void)
     ble_adv_start();
     if (wifi_start()) {
         ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip, NULL));
+        devtime_start();
         webui_start();
     }
+    history_start();
     sensor_loop();
 }

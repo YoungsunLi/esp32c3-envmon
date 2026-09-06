@@ -34,6 +34,16 @@ STA 模式，凭据在 `idf.py menuconfig` 的 `envmon` 菜单里填，只存在
 {"temp_c":27.84,"rh":60.8,"co2_ppm":1220}
 ```
 
+`GET /api/history?range=1h|1d|3d|7d|30d|all` 返回该范围内均分成最多 300 个桶的平均值，桶内没有样本为 `null`：
+
+```
+{"t0":1757116800,"step":288.0,"co2":[851,…],"temp":[27.84,…],"rh":[60.8,…]}
+```
+
+`GET /api/status` 返回版本、编译时间、运行分区、运行秒数、空闲堆、已存历史天数、设备时间与来源（`sntp` / `browser` / `null`）、SSID、IP、RSSI。
+
+`POST /api/time` 请求体为 Unix 秒数，没有外网时由浏览器校时。
+
 `POST /api/ota` 请求体为固件镜像，写入后重启。新固件连上 Wi-Fi 才确认有效，否则下次复位回滚到旧版：
 
 ```
@@ -42,12 +52,18 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 
 接口没有鉴权，只在可信局域网内用。
 
+## 历史数据
+
+对上时间后每分钟把读数的平均值写进 `storage` 分区（littlefs）：每个样本 10 字节，按天分文件，最多保留 50 天，超出删最旧的。时间来自 SNTP（ntp.aliyun.com、cn.pool.ntp.org，时区固定东八区），没有外网时网页会推送浏览器时间。
+
 ## 代码结构
 
 - `main/`：装配层，启动各输出，循环读传感器写进 readings。
 - `components/readings/`：最新一组读数，传感器写、各输出读，输出方不依赖具体传感器。
 - `components/sensors/`：传感器驱动，对外头文件在 `include/`，`sensirion.c` 是两颗 Sensirion 芯片共用的帧解析。
 - `components/ble_adv/`：NimBLE 广播，只启用 broadcaster 角色。
+- `components/devtime/`：SNTP 对时与浏览器校时。
+- `components/history/`：历史样本的存储与查询，littlefs 是 `joltwallet/littlefs` 管理组件。
 - `components/webui/`：HTTP 服务。
 - `components/wifi/`：Wi-Fi STA 连接与 mDNS，mDNS 是 `espressif/mdns` 管理组件，版本锁在 `dependencies.lock`。
 
