@@ -114,6 +114,8 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 
 `sdkconfig` 由 `sdkconfig.defaults` 生成，已有的 `sdkconfig` 会压住新默认值，所以改 defaults 后必须重新生成。
 
+整个固件按 `-Os` 编译，断言和 `ESP_ERROR_CHECK` 静默，驱动里 `ESP_RETURN_ON_ERROR` 那类报错日志也关了，把 flash 留给 OTA 和页面。要单步调试时在 `menuconfig` 里临时把优化等级改回 `-Og`、断言和检查改回打印，只动本地 `sdkconfig`。代价是出错时串口只有 abort 的地址，没有文件名、表达式和错误名，要用 `idf.py monitor`（自动解析）或 `riscv32-esp-elf-addr2line -e build/esp32c3-envmon.elf <地址>` 定位。
+
 ## 运行
 
 串口每秒打印一行读数，SCD30 每 2 s 才出新值，没有有效值时显示 `nan`：
