@@ -36,6 +36,7 @@ typedef struct {
 static EventGroupHandle_t events;
 static SemaphoreHandle_t scan_lock; // 驱动同一时刻只能有一个扫描
 static nvs_handle_t nvs;
+static esp_netif_t *sta;
 
 // 以下都由 lock 保护，只有连接任务写 current 和 target，所以任务自己读它们不加锁；nets 在 NVS 里有一份，其余只在内存
 static SemaphoreHandle_t lock;
@@ -273,7 +274,7 @@ void wifi_start(void)
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_t *sta = esp_netif_create_default_wifi_sta();
+    sta = esp_netif_create_default_wifi_sta();
     ESP_ERROR_CHECK(esp_netif_set_hostname(sta, CONFIG_ENVMON_DEVICE_NAME));
     esp_netif_create_default_wifi_ap();
 
@@ -296,11 +297,19 @@ void wifi_get_status(wifi_status_t *out)
     xSemaphoreTake(lock, portMAX_DELAY);
     strcpy(out->target, target);
     out->ap = ap_on;
+    out->current = -1;
+    wifi_ap_record_t ap;
+    if (current >= 0 && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) { // 掉线后到任务清掉 current 之前以驱动为准
+        esp_netif_ip_info_t ip;
+        ESP_ERROR_CHECK(esp_netif_get_ip_info(sta, &ip));
+        out->current = current;
+        out->rssi = ap.rssi;
+        esp_ip4addr_ntoa(&ip.ip, out->ip, sizeof out->ip);
+    }
     out->count = count;
     for (size_t i = 0; i < count; i++) {
         strcpy(out->saved[i].ssid, nets[i].ssid);
         out->saved[i].last = nets[i].last;
-        out->saved[i].connected = (int)i == current;
     }
     xSemaphoreGive(lock);
 }

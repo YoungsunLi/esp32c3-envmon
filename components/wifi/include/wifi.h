@@ -18,12 +18,14 @@ typedef struct {
 typedef struct {
     char ssid[33];
     uint32_t last; // 上次连接的 Unix 秒数，没连过为 0
-    bool connected;
 } wifi_saved_t;
 
 typedef struct {
     char target[33]; // 正在尝试的网络，空表示没在连
     bool ap;         // 热点是否开着
+    int current;     // 连着的网络在 saved 里的下标，没连是 -1，这时下面两项没有值
+    char ip[16];
+    int8_t rssi;
     size_t count;
     wifi_saved_t saved[WIFI_MAX_SAVED];
 } wifi_status_t;

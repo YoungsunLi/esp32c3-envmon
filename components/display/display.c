@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <time.h>
 
+#include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
 #include "esp_lcd_panel_io.h"
@@ -21,6 +22,8 @@
 #define PIN_DC 5
 #define PIN_RST 2
 #define PIN_BLK 1
+#define PIN_BUTTON 9 // 按下拉低，内部上拉；这是启动引脚，复位时被拉低进下载模式，开机后才当按键
+#define LONG_PRESS 25 // 20 ms 一次采样，0.5 s
 #define H_RES 240
 #define V_RES 280
 #define BUF_LINES 40 // 双缓冲共 38 KB
@@ -65,6 +68,33 @@ static void on_tick(lv_timer_t *timer)
     apply_backlight(); // 夜间时段到点自动切
 }
 
+static void set_on(bool on)
+{
+    display_settings_t s = settings;
+    s.on = on;
+    ESP_ERROR_CHECK(display_set(s));
+}
+
+// 按住够 2 次采样才算按下（消抖），松手算短按：翻页，熄屏时只点亮；按住满 LONG_PRESS 当场算长按：熄屏或点亮，之后松手不再算
+static void on_button(lv_timer_t *timer)
+{
+    static int held;
+    if (gpio_get_level(PIN_BUTTON) == 0) {
+        if (held < LONG_PRESS && ++held == LONG_PRESS) {
+            set_on(!settings.on);
+        }
+        return;
+    }
+    if (held >= 2 && held < LONG_PRESS) {
+        if (settings.on) {
+            ui_next_page();
+        } else {
+            set_on(true);
+        }
+    }
+    held = 0;
+}
+
 void display_start(void)
 {
     ESP_ERROR_CHECK(nvs_open("envmon", NVS_READWRITE, &nvs));
@@ -80,6 +110,8 @@ void display_start(void)
     ESP_ERROR_CHECK(ledc_timer_config(&timer));
     ledc_channel_config_t channel = {.gpio_num = PIN_BLK, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = LEDC_CHANNEL_0, .timer_sel = LEDC_TIMER_0};
     ESP_ERROR_CHECK(ledc_channel_config(&channel));
+    gpio_config_t button = {.pin_bit_mask = 1ULL << PIN_BUTTON, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
+    ESP_ERROR_CHECK(gpio_config(&button));
 
     spi_bus_config_t bus = {.sclk_io_num = PIN_SCL, .mosi_io_num = PIN_SDA, .miso_io_num = -1, .quadwp_io_num = -1, .quadhd_io_num = -1,
                             .max_transfer_sz = H_RES * BUF_LINES * 2};
@@ -106,6 +138,7 @@ void display_start(void)
     lvgl_port_lock(0);
     ui_create();
     lv_timer_ready(lv_timer_create(on_tick, 1000, NULL)); // 第一次刷新也在 LVGL 任务里跑，读历史要它那 8 KB 的栈
+    lv_timer_create(on_button, 20, NULL);
     apply_panel();
     lvgl_port_unlock();
     vTaskDelay(pdMS_TO_TICKS(200));

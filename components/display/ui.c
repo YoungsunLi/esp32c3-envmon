@@ -8,6 +8,10 @@
 #include <time.h>
 
 #include "comfort.h"
+#include "devtime.h"
+#include "esp_app_desc.h"
+#include "esp_system.h"
+#include "esp_timer.h"
 #include "history.h"
 #include "lvgl.h"
 #include "readings.h"
@@ -38,6 +42,7 @@ LV_FONT_DECLARE(noto_16_medium);
 #define PAD 10
 #define NAME_BASE 22 // 名称行基线（卡片内）
 #define TRACK_H 6
+#define PAGES 2
 
 static const char *const CO2_WORDS[] = {"良好", "一般", "偏高", "请通风"};
 static const uint32_t CO2_COLORS[] = {C_INK, C_FAIR, C_HIGH, C_BAD};
@@ -72,9 +77,18 @@ typedef struct {
     float shown, target, lo, hi; // 正在显示的值（动画中间值）、动画目标、轨道两端
 } card_t;
 
+// 顶部时钟和底部带子常驻，page 是当前页的容器，翻页时整个删掉重建
+static lv_obj_t *page, *clock_time, *clock_sec, *clock_wd, *clock_date, *message, *dots[PAGES];
+static int page_no;
+
+// 第一页
 static card_t co2, temp, rh;
-static lv_obj_t *ext, *clock_time, *clock_sec, *clock_wd, *clock_date, *message;
+static lv_obj_t *ext;
 static comfort_zone_t zone;
+static int ticks;
+
+// 系统页
+static lv_obj_t *net_state, *net_addr, *net_sub, *dev_val[4];
 
 // 标签按基线定位；w > 0 时定宽并按 align 对齐
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int x, int baseline, int w, lv_text_align_t align)
@@ -103,11 +117,23 @@ static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t colo
     return o;
 }
 
+// 字体里只有 ASCII 和页面用到的汉字，别的 SSID 画不出来
+static bool ascii_only(const char *s)
+{
+    for (; *s; s++) {
+        if ((unsigned char)*s >= 0x80) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // 卡片：名称行（名称 + 右侧状态词）、大数字 + 单位、轨道、游标；刻度和分段由 scale() 加
-static void card_create(card_t *c, int x, int y, int w, int h, const char *name, const lv_font_t *font, int value_base, int track_y, int zl_base)
+static void card_create(card_t *c, lv_obj_t *parent, int x, int y, int w, int h, const char *name, const lv_font_t *font, int value_base,
+                        int track_y, int zl_base)
 {
     *c = (card_t){.w = w, .track_y = track_y, .zl_base = zl_base, .shown = NAN, .target = INFINITY}; // target 先取个不可能的值，第一次一定画
-    c->card = box(lv_screen_active(), x, y, w, h, C_SURFACE, 10);
+    c->card = box(parent, x, y, w, h, C_SURFACE, 10);
     lv_label_set_text(label(c->card, &noto_16, C_MUTED, PAD, NAME_BASE, 0, 0), name);
     c->state = label(c->card, &noto_16_medium, C_INK, w - PAD - 90, NAME_BASE, 90, LV_TEXT_ALIGN_RIGHT);
     c->value = label(c->card, font, C_INK, PAD, value_base, 0, 0);
@@ -248,6 +274,116 @@ static void extremes(void)
     lv_label_set_text(ext, buf);
 }
 
+// 第一页：二氧化碳、温度、湿度三张读数卡
+static void page1_create(lv_obj_t *parent)
+{
+    card_create(&co2, parent, 6, 42, 228, 112, "二氧化碳", &barlow_60, 72, 80, 108);
+    co2.lo = 400;
+    co2.hi = 2000;
+    ext = label(co2.card, &barlow_16, C_MUTED, PAD + 64 + 8, NAME_BASE, 0, 0);
+    static const char *const text[] = {"400", "800", "1000", "1500", "2000"};
+    static const int shift[] = {12, -5, 5, 0, -16}; // 两端的贴轨道边；800 和 1000 居中会重叠，各错开 5 px
+    scale(&co2, 4, CO2_BOUNDS, CO2_TRACK, 5, CO2_BOUNDS, text, shift);
+    card_create(&temp, parent, 6, 160, 111, 95, "温度", &barlow_40, 58, 64, 92);
+    card_create(&rh, parent, 123, 160, 111, 95, "湿度", &barlow_40, 58, 64, 92);
+    temp.decimals = 1;
+    lv_label_set_text(co2.unit, "ppm");
+    lv_label_set_text(temp.unit, "°C");
+    lv_label_set_text(rh.unit, "%RH");
+    zone = (comfort_zone_t){0}; // 新建的卡还没有分段和极值，第一次刷新要全画
+    ticks = 0;
+}
+
+static void page1_update(void)
+{
+    comfort_zone_t z = comfort_zone();
+    if (memcmp(&z, &zone, sizeof z) != 0) {
+        zone = z;
+        scale5(&temp, z.t_lo - 6, z.t_hi + 6, z.t_lo, z.t_hi, 2, TEMP_TRACK);
+        scale5(&rh, 0, 100, z.rh_lo, z.rh_hi, 10, RH_TRACK);
+        temp.target = rh.target = INFINITY; // 区间变了，值没变状态词和游标也要重画
+    }
+    readings_t r = readings_get();
+    bool has = !isnan(r.co2_ppm);
+    int b = has ? (r.co2_ppm < 800 ? 0 : r.co2_ppm < 1000 ? 1 : r.co2_ppm < 1500 ? 2 : 3) : 0;
+    card_set(&co2, r.co2_ppm, has ? CO2_WORDS[b] : "未接传感器", CO2_COLORS[b]);
+    has = !isnan(r.temp_c);
+    b = has ? band5(r.temp_c, z.t_lo, z.t_hi, 2) : 0;
+    card_set(&temp, r.temp_c, has ? TEMP_WORDS[b] : "—", TEMP_COLORS[b]);
+    has = !isnan(r.rh);
+    b = has ? band5(r.rh, z.rh_lo, z.rh_hi, 10) : 0;
+    card_set(&rh, r.rh, has ? RH_WORDS[b] : "—", RH_COLORS[b]);
+    if (ticks++ % 300 == 0) {
+        extremes();
+    }
+}
+
+// 系统页：网络卡（SSID、地址、主机名和信号）和设备卡（版本、已运行、空闲内存、历史天数、对时来源）
+static void system_create(lv_obj_t *parent)
+{
+    lv_obj_t *card = box(parent, 6, 42, 228, 84, C_SURFACE, 10);
+    lv_label_set_text(label(card, &noto_16, C_MUTED, PAD, NAME_BASE, 0, 0), "网络");
+    net_state = label(card, &noto_16_medium, C_INK, PAD, NAME_BASE, 228 - 2 * PAD, LV_TEXT_ALIGN_RIGHT);
+    net_addr = label(card, &barlow_28, C_INK, PAD, 54, 0, 0);
+    net_sub = label(card, &noto_16, C_MUTED, PAD, 76, 0, 0);
+
+    card = box(parent, 6, 132, 228, 123, C_SURFACE, 10); // 和第一页一样到 255，翻页时下边缘不跳
+    lv_label_set_text(label(card, &noto_16, C_MUTED, PAD, NAME_BASE, 0, 0), "设备");
+    lv_label_set_text(label(card, &barlow_16, C_INK, PAD, NAME_BASE, 228 - 2 * PAD, LV_TEXT_ALIGN_RIGHT), esp_app_get_description()->version);
+    static const char *const KEYS[] = {"已运行", "空闲内存", "历史数据", "对时"};
+    for (int i = 0; i < 4; i++) {
+        lv_label_set_text(label(card, &noto_16, C_MUTED, PAD, 46 + 23 * i, 0, 0), KEYS[i]);
+        dev_val[i] = label(card, &noto_16, C_INK, PAD, 46 + 23 * i, 228 - 2 * PAD, LV_TEXT_ALIGN_RIGHT);
+    }
+}
+
+static void system_update(const wifi_status_t *w)
+{
+    char buf[64];
+    if (w->current >= 0) {
+        const char *ssid = w->saved[w->current].ssid;
+        lv_label_set_text(net_state, ascii_only(ssid) ? ssid : "已连接");
+        lv_obj_set_style_text_color(net_state, lv_color_hex(C_INK), 0);
+        lv_label_set_text(net_addr, w->ip);
+        snprintf(buf, sizeof buf, CONFIG_ENVMON_DEVICE_NAME ".local · −%d dBm · %s", -w->rssi, w->rssi > -60 ? "良好" : w->rssi > -70 ? "一般" : "弱");
+        lv_label_set_text(net_sub, buf);
+    } else { // 设备状态词着色，和底部提示一致
+        lv_label_set_text(net_state, w->ap ? "热点" : "未连接");
+        lv_obj_set_style_text_color(net_state, lv_color_hex(C_FAIR), 0);
+        lv_label_set_text(net_addr, w->ap ? "192.168.4.1" : "—");
+        lv_label_set_text(net_sub, w->ap ? CONFIG_ENVMON_DEVICE_NAME "-setup" : "");
+    }
+
+    int64_t up = esp_timer_get_time() / 1000000;
+    int d = up / 86400, h = up % 86400 / 3600, m = up % 3600 / 60;
+    if (d > 0) {
+        snprintf(buf, sizeof buf, "%d 天 %d 小时", d, h);
+    } else if (h > 0) {
+        snprintf(buf, sizeof buf, "%d 小时 %d 分", h, m);
+    } else {
+        snprintf(buf, sizeof buf, "%d 分", m);
+    }
+    lv_label_set_text(dev_val[0], buf);
+    snprintf(buf, sizeof buf, "%lu KB", (unsigned long)(esp_get_free_heap_size() / 1024));
+    lv_label_set_text(dev_val[1], buf);
+    snprintf(buf, sizeof buf, "已存 %d 天", history_days());
+    lv_label_set_text(dev_val[2], buf);
+    const char *src = devtime_source();
+    lv_label_set_text(dev_val[3], src == NULL ? "未对时" : strcmp(src, "sntp") == 0 ? "SNTP" : "手机校时");
+}
+
+static void page_create(void)
+{
+    page = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, 240, 280);
+    if (page_no == 0) {
+        page1_create(page);
+    } else {
+        system_create(page);
+    }
+}
+
 void ui_create(void)
 {
     lv_obj_t *scr = lv_screen_active();
@@ -269,22 +405,13 @@ void ui_create(void)
     clock_wd = label(scr, &noto_16, C_MUTED, x + wt + 4 + ws + 8, 22, 0, 0);
     clock_date = label(scr, &barlow_16, C_MUTED, x + wt + 4 + ws + 8, 36, 0, 0);
 
-    card_create(&co2, 6, 42, 228, 112, "二氧化碳", &barlow_60, 72, 80, 108);
-    co2.lo = 400;
-    co2.hi = 2000;
-    ext = label(co2.card, &barlow_16, C_MUTED, PAD + 64 + 8, NAME_BASE, 0, 0);
-    static const char *const text[] = {"400", "800", "1000", "1500", "2000"};
-    static const int shift[] = {12, -5, 5, 0, -16}; // 两端的贴轨道边；800 和 1000 居中会重叠，各错开 5 px
-    scale(&co2, 4, CO2_BOUNDS, CO2_TRACK, 5, CO2_BOUNDS, text, shift);
-    card_create(&temp, 6, 160, 111, 95, "温度", &barlow_40, 58, 64, 92);
-    card_create(&rh, 123, 160, 111, 95, "湿度", &barlow_40, 58, 64, 92);
-    temp.decimals = 1;
-    lv_label_set_text(co2.unit, "ppm");
-    lv_label_set_text(temp.unit, "°C");
-    lv_label_set_text(rh.unit, "%RH");
+    page_create();
 
-    // 底部：没连上网时一句琥珀色的状态；翻页指示等有第二页再放
+    // 底部带子哪一页都显示：没连上网时一句琥珀色的状态，否则是页码点（整组居中）
     message = label(scr, &noto_16, C_FAIR, 0, 275, 240, LV_TEXT_ALIGN_CENTER);
+    for (int i = 0; i < PAGES; i++) {
+        dots[i] = box(scr, 120 - 6 * PAGES + 3 + 12 * i, 267, 6, 6, C_MUTED, 3);
+    }
 }
 
 void ui_update(void)
@@ -308,44 +435,38 @@ void ui_update(void)
         lv_label_set_text(clock_date, "");
     }
 
-    comfort_zone_t z = comfort_zone();
-    if (memcmp(&z, &zone, sizeof z) != 0) {
-        zone = z;
-        scale5(&temp, z.t_lo - 6, z.t_hi + 6, z.t_lo, z.t_hi, 2, TEMP_TRACK);
-        scale5(&rh, 0, 100, z.rh_lo, z.rh_hi, 10, RH_TRACK);
-        temp.target = rh.target = INFINITY; // 区间变了，值没变状态词和游标也要重画
-    }
-    readings_t r = readings_get();
-    bool has = !isnan(r.co2_ppm);
-    int b = has ? (r.co2_ppm < 800 ? 0 : r.co2_ppm < 1000 ? 1 : r.co2_ppm < 1500 ? 2 : 3) : 0;
-    card_set(&co2, r.co2_ppm, has ? CO2_WORDS[b] : "未接传感器", CO2_COLORS[b]);
-    has = !isnan(r.temp_c);
-    b = has ? band5(r.temp_c, z.t_lo, z.t_hi, 2) : 0;
-    card_set(&temp, r.temp_c, has ? TEMP_WORDS[b] : "—", TEMP_COLORS[b]);
-    has = !isnan(r.rh);
-    b = has ? band5(r.rh, z.rh_lo, z.rh_hi, 10) : 0;
-    card_set(&rh, r.rh, has ? RH_WORDS[b] : "—", RH_COLORS[b]);
-    static int ticks;
-    if (ticks++ % 300 == 0) {
-        extremes();
-    }
-
     wifi_status_t w;
     wifi_get_status(&w);
-    bool connected = false, ascii = true;
-    for (size_t i = 0; i < w.count; i++) {
-        connected |= w.saved[i].connected;
-    }
-    for (const char *p = w.target; *p; p++) {
-        ascii &= (unsigned char)*p < 0x80; // 字体里只有 ASCII 和这页用到的汉字，别的 SSID 画不出来
-    }
     char msg[64] = "";
     if (w.ap) {
         snprintf(msg, sizeof msg, "热点 " CONFIG_ENVMON_DEVICE_NAME "-setup · 192.168.4.1");
     } else if (w.target[0] != '\0') {
-        snprintf(msg, sizeof msg, ascii ? "连接 %s…" : "连接中…", w.target);
-    } else if (!connected) {
+        snprintf(msg, sizeof msg, ascii_only(w.target) ? "连接 %s…" : "连接中…", w.target);
+    } else if (w.current < 0) {
         strcpy(msg, "未连接网络"); // 扫描的几秒里 target 是空的，不能看起来像连着
     }
     lv_label_set_text(message, msg);
+    for (int i = 0; i < PAGES; i++) {
+        lv_obj_set_style_bg_color(dots[i], lv_color_hex(i == page_no ? C_INK : C_MUTED), 0);
+        if (msg[0] != '\0') {
+            lv_obj_add_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    if (page_no == 0) {
+        page1_update();
+    } else {
+        system_update(&w);
+    }
+}
+
+void ui_next_page(void)
+{
+    lv_anim_delete(NULL, on_anim); // 读数卡的动画还指着要删的对象
+    lv_obj_delete(page);
+    page_no = (page_no + 1) % PAGES;
+    page_create();
+    ui_update();
 }

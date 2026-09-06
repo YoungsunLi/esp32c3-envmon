@@ -13,11 +13,9 @@
 #include "display.h"
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
-#include "esp_netif.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
-#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "history.h"
@@ -171,17 +169,14 @@ static esp_err_t on_history(httpd_req_t *req)
 static esp_err_t on_status(httpd_req_t *req)
 {
     const esp_app_desc_t *app = esp_app_get_description();
-    char net[128] = "\"ssid\":null,\"ip\":null,\"rssi\":null"; // 没连上时三项都是 null
-    wifi_ap_record_t ap;
-    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
-        char ssid[80];
-        json_string(ssid, sizeof ssid, (const char *)ap.ssid);
-        esp_netif_ip_info_t ip;
-        ESP_ERROR_CHECK(esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip));
-        snprintf(net, sizeof net, "\"ssid\":\"%s\",\"ip\":\"" IPSTR "\",\"rssi\":%d", ssid, IP2STR(&ip.ip), ap.rssi);
-    }
     wifi_status_t w;
     wifi_get_status(&w);
+    char net[128] = "\"ssid\":null,\"ip\":null,\"rssi\":null"; // 没连上时三项都是 null
+    if (w.current >= 0) {
+        char ssid[80];
+        json_string(ssid, sizeof ssid, w.saved[w.current].ssid);
+        snprintf(net, sizeof net, "\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d", ssid, w.ip, w.rssi);
+    }
     const char *src = devtime_source();
     char src_json[16] = "null";
     if (src != NULL) {
@@ -370,7 +365,7 @@ static esp_err_t on_wifi(httpd_req_t *req)
     for (size_t i = 0; i < w.count; i++) {
         json_string(s, sizeof s, w.saved[i].ssid);
         len += snprintf(body + len, sizeof body - len, "%s{\"ssid\":\"%s\",\"connected\":%s,\"last\":%lu}", i ? "," : "", s,
-                        w.saved[i].connected ? "true" : "false", (unsigned long)w.saved[i].last);
+                        (int)i == w.current ? "true" : "false", (unsigned long)w.saved[i].last);
     }
     len += snprintf(body + len, sizeof body - len, "]}");
     assert((size_t)len < sizeof body);

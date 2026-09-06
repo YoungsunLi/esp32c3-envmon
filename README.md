@@ -31,6 +31,8 @@ I2C 总线 100 kHz：
 
 这种屏用的是 ST7789 240×320 显存中间的 280 行（偏移 20），IPS 模组要开颜色反转（默认开着，设置页可关）。版面只为这一种屏设计，坐标是绝对像素。
 
+按键接 GPIO9，按下拉低，用芯片内部上拉，开发板上这就是 BOOT 键。GPIO9 是启动引脚，复位时被拉低会进下载模式，所以只在开机后当按键。
+
 ## BLE 广播
 
 设备名 `envmon`，以 [BTHome v2](https://bthome.io/format/) 明文格式每秒广播一次温度、湿度、CO2，不可连接。Home Assistant 的 BTHome 集成会自动发现；缺失的值不会出现在广播里。
@@ -49,9 +51,9 @@ I2C 总线 100 kHz：
 
 ## 屏幕
 
-第一页：顶部时钟（带秒、星期、日期），二氧化碳、温度、湿度三张卡（数字、状态词、轨道和游标、舒适区边界）；没连上网时底部显示琥珀色的热点或连接提示。颜色、档位、舒适区和网页一致。点亮、亮度与夜间亮度（背光 PWM）、180° 旋转、颜色反转在网页设置页调。
+顶部时钟（带秒、星期、日期）和底部带子常驻：没连上网时底部是琥珀色的热点或连接提示，否则是页码点。第一页：二氧化碳、温度、湿度三张卡（数字、状态词、轨道和游标、舒适区边界），颜色、档位、舒适区和网页一致。系统页：网络（SSID、IP、主机名、信号）和设备（版本、已运行、空闲内存、历史天数、对时来源）。按键短按翻页，长按 0.5 秒熄屏，熄屏后按一下点亮；熄屏和网页设置页的"点亮"是同一个开关。亮度与夜间亮度（背光 PWM）、180° 旋转、颜色反转在网页设置页调。
 
-字体是 LVGL 位图：数字用 Barlow Semi Condensed（大字 600、小字 500，60/40/34/28/16 px，转换前先用 `pyftfeatfreeze -f tnum 原字体.ttf 输出.ttf` 把等宽数字特性冻结进字体，否则位图字体拿到的是比例数字，时钟会跳），汉字用 Noto Sans SC 16 px 两个字重，只含用到的字，`components/display/fonts/` 里每个 `.c` 文件头部写着生成它的 `lv_font_conv` 参数；两款字体都是 OFL，许可见同目录和 `components/webui/www/`。LVGL 只编了 label 和 image 两个控件（见 `sdkconfig.defaults`）。
+字体是 LVGL 位图：数字用 Barlow Semi Condensed（大字 600、小字 500，60/40/34/28/16 px，转换前先用 `pyftfeatfreeze -f tnum 原字体.ttf 输出.ttf` 把等宽数字特性冻结进字体，否则位图字体拿到的是比例数字，时钟会跳），汉字用 Noto Sans SC 16 px 两个字重，只含用到的字（Google Fonts 只给可变字体，先用 `fonttools varLib.instancer 字体.ttf wght=400` 和 `wght=500` 取出静态字重），`components/display/fonts/` 里每个 `.c` 文件头部写着生成它的 `lv_font_conv` 参数（`--lv-font-name` 和 `--lv-fallback` 要 1.5.3 以上）；两款字体都是 OFL，许可见同目录和 `components/webui/www/`。LVGL 只编了 label 和 image 两个控件（见 `sdkconfig.defaults`）。
 
 ## HTTP 接口
 
