@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "comfort.h"
 #include "devtime.h"
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
@@ -18,7 +19,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "history.h"
-#include "nvs.h"
 #include "readings.h"
 #include "sdkconfig.h"
 #include "sensors.h"
@@ -210,34 +210,8 @@ static esp_err_t on_time(httpd_req_t *req)
     return httpd_resp_sendstr(req, "ok");
 }
 
-// 季节舒适区存在 NVS：0 自动、1 夏季、2 冬季
+// 季节名字和 comfort.h 里 season_t 的顺序一致
 static const char *const SEASONS[] = {"auto", "summer", "winter"};
-
-static uint8_t season_load(void)
-{
-    nvs_handle_t nvs;
-    uint8_t v = 0;
-    if (nvs_open("envmon", NVS_READONLY, &nvs) == ESP_OK) { // 没存过时命名空间不存在，按自动
-        nvs_get_u8(nvs, "season", &v);
-        nvs_close(nvs);
-    }
-    return v;
-}
-
-static esp_err_t season_save(uint8_t v)
-{
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open("envmon", NVS_READWRITE, &nvs);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = nvs_set_u8(nvs, "season", v);
-    if (err == ESP_OK) {
-        err = nvs_commit(nvs);
-    }
-    nvs_close(nvs);
-    return err;
-}
 
 static esp_err_t send_settings(httpd_req_t *req)
 {
@@ -251,7 +225,7 @@ static esp_err_t send_settings(httpd_req_t *req)
         snprintf(scd30, sizeof scd30, "{\"asc\":%s,\"altitude_m\":%u}", s.asc ? "true" : "false", s.altitude_m);
     }
     char body[96];
-    snprintf(body, sizeof body, "{\"scd30\":%s,\"season\":\"%s\"}", scd30, SEASONS[season_load()]);
+    snprintf(body, sizeof body, "{\"scd30\":%s,\"season\":\"%s\"}", scd30, SEASONS[comfort_season()]);
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -285,7 +259,7 @@ static esp_err_t on_settings_post(httpd_req_t *req)
         bad = "season must be auto|summer|winter";
         for (uint8_t i = 0; cJSON_IsString(season) && i < 3; i++) {
             if (strcmp(season->valuestring, SEASONS[i]) == 0) {
-                err = season_save(i);
+                err = comfort_set_season(i);
                 bad = NULL;
                 break;
             }
