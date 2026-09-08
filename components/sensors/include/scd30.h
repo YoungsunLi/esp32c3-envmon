@@ -5,9 +5,11 @@
 
 #include "driver/i2c_master.h"
 
-// 挂到总线并启动连续测量；没有气压计，气压参数填 0，测量间隔沿用传感器里保存的设置（出厂 2 s）。
-// 传感器上电后最多 2 s 才应答，最多阻塞等 3 s；失败时不创建 dev
+// 只挂到总线，不与传感器通信
 esp_err_t scd30_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t *dev);
+// 启动连续测量；没有气压计，气压参数填 0，测量间隔沿用传感器里保存的设置（出厂 2 s）。
+// 没接或上电未满 2 s 时被 NACK，返回 ESP_ERR_INVALID_RESPONSE
+esp_err_t scd30_start(i2c_master_dev_handle_t dev);
 
 // 取最近一次测量。尚无新数据返回 ESP_ERR_NOT_FINISHED，调用方应稍后再试。
 // co2_ppm 单位 ppm；temp_c、rh 来自模块内置的温湿度传感器，模块用它做内部补偿，与独立温湿度计会有偏差

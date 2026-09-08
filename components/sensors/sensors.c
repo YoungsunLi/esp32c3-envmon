@@ -15,10 +15,17 @@
 static const char *TAG = "sensors";
 
 static SemaphoreHandle_t lock;
-static i2c_master_dev_handle_t sht4x, scd30; // scd30 为 NULL 表示没接
+static i2c_master_dev_handle_t sht4x, scd30;
+static bool scd30_present; // 读取任务维护：没接时每秒试着启动，读被 NACK 即视为拔掉，以此支持热插拔
 static TickType_t sht4x_settle_until; // 加热后温湿度偏高约一分钟，期间不发布
 
 #define LOCKED(expr) ({ xSemaphoreTake(lock, portMAX_DELAY); esp_err_t err_ = (expr); xSemaphoreGive(lock); err_; })
+
+// 没接时事务被 NACK，对外统一成 ESP_ERR_NOT_FOUND
+static esp_err_t scd30_status(esp_err_t err)
+{
+    return err == ESP_ERR_INVALID_RESPONSE ? ESP_ERR_NOT_FOUND : err;
+}
 
 static void task(void *arg)
 {
@@ -32,10 +39,18 @@ static void task(void *arg)
         if (err != ESP_OK || (int32_t)(sht4x_settle_until - xTaskGetTickCount()) > 0) {
             r.temp_c = r.rh = NAN;
         }
-        if (scd30 != NULL) {
+        if (!scd30_present && scd30_start(scd30) == ESP_OK) {
+            scd30_present = true;
+            ESP_LOGI(TAG, "SCD30 attached");
+        }
+        if (scd30_present) {
             float unused_t, unused_rh; // 温湿度以 SHT41 为准
             err = scd30_read(scd30, &r.co2_ppm, &unused_t, &unused_rh);
-            if (err != ESP_OK && err != ESP_ERR_NOT_FINISHED) { // 没新数据时沿用上一次的 CO2
+            if (err == ESP_ERR_INVALID_RESPONSE) {
+                scd30_present = false;
+                ESP_LOGW(TAG, "SCD30 detached");
+                r.co2_ppm = NAN;
+            } else if (err != ESP_OK && err != ESP_ERR_NOT_FINISHED) { // 没新数据时沿用上一次的 CO2
                 ESP_LOGW(TAG, "SCD30 read failed: %s", esp_err_to_name(err));
                 r.co2_ppm = NAN;
             }
@@ -62,43 +77,35 @@ void sensors_start(void)
     i2c_master_bus_handle_t bus;
     ESP_ERROR_CHECK(i2c_new_master_bus(&bus_cfg, &bus));
     ESP_ERROR_CHECK(sht4x_init(bus, &sht4x));
-    // SCD30 没接或没应答时只禁用它，不能让整机陷入重启循环
-    esp_err_t err = scd30_init(bus, &scd30);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "SCD30 init failed, disabled: %s", esp_err_to_name(err));
-        scd30 = NULL;
-    }
+    ESP_ERROR_CHECK(scd30_init(bus, &scd30));
     BaseType_t ok = xTaskCreate(task, "sensors", 4096, NULL, 5, NULL);
     assert(ok == pdPASS);
 }
 
 esp_err_t sensors_scd30_get(scd30_settings_t *out)
 {
-    if (scd30 == NULL) {
-        return ESP_ERR_NOT_FOUND;
-    }
     xSemaphoreTake(lock, portMAX_DELAY);
     esp_err_t err = scd30_get_asc(scd30, &out->asc);
     if (err == ESP_OK) {
         err = scd30_get_altitude(scd30, &out->altitude_m);
     }
     xSemaphoreGive(lock);
-    return err;
+    return scd30_status(err);
 }
 
 esp_err_t sensors_scd30_set_asc(bool on)
 {
-    return scd30 ? LOCKED(scd30_set_asc(scd30, on)) : ESP_ERR_NOT_FOUND;
+    return scd30_status(LOCKED(scd30_set_asc(scd30, on)));
 }
 
 esp_err_t sensors_scd30_set_altitude(uint16_t meters)
 {
-    return scd30 ? LOCKED(scd30_set_altitude(scd30, meters)) : ESP_ERR_NOT_FOUND;
+    return scd30_status(LOCKED(scd30_set_altitude(scd30, meters)));
 }
 
 esp_err_t sensors_scd30_frc(uint16_t ppm)
 {
-    return scd30 ? LOCKED(scd30_force_recalibration(scd30, ppm)) : ESP_ERR_NOT_FOUND;
+    return scd30_status(LOCKED(scd30_force_recalibration(scd30, ppm)));
 }
 
 esp_err_t sensors_sht4x_heat(void)

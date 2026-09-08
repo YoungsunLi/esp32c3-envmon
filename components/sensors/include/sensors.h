@@ -7,7 +7,7 @@
 
 #include "esp_err.h"
 
-// SCD30 没接或没应答时只记日志并禁用它，其余照常
+// 两个传感器都可热插拔：没接的读数为 NAN，接上后一两秒内恢复
 void sensors_start(void);
 
 typedef struct {

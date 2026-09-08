@@ -2,8 +2,6 @@
 
 #include <string.h>
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "sensirion.h"
 
 #define SCD30_ADDR 0x61
@@ -36,20 +34,13 @@ esp_err_t scd30_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t *dev)
         .scl_speed_hz = 100000,
         .scl_wait_us = 200000, // 内部校准时时钟拉伸最长 150 ms，IDF 驱动默认只等 2 ms
     };
-    esp_err_t err = i2c_master_bus_add_device(bus, &cfg, dev);
-    if (err != ESP_OK) {
-        return err;
-    }
-    // 启动命令的参数是气压（mBar）；没有气压计填 0，传感器改用 NVM 里的海拔补偿。上电后最多 2 s 才应答
-    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(3000);
-    while ((err = sensirion_write_word(*dev, SCD30_CMD_START_CONTINUOUS_MEASUREMENT, 0)) != ESP_OK &&
-           xTaskGetTickCount() < deadline) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-    if (err != ESP_OK) {
-        ESP_ERROR_CHECK(i2c_master_bus_rm_device(*dev));
-    }
-    return err;
+    return i2c_master_bus_add_device(bus, &cfg, dev);
+}
+
+esp_err_t scd30_start(i2c_master_dev_handle_t dev)
+{
+    // 参数是气压（mBar）；没有气压计填 0，传感器改用 NVM 里的海拔补偿
+    return sensirion_write_word(dev, SCD30_CMD_START_CONTINUOUS_MEASUREMENT, 0);
 }
 
 esp_err_t scd30_read(i2c_master_dev_handle_t dev, float *co2_ppm, float *temp_c, float *rh)
