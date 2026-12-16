@@ -4,14 +4,9 @@ ESP32-C3 环境监测固件，基于 ESP-IDF v6.1。
 
 ## 硬件
 
-ESP32-C3，4MB flash。引脚取舍依据：[ESP32-C3 GPIO 速查](https://lsun.net/posts/esp32-c3-gpio/)。
+ESP32-C3，4MB flash。接线见 [board.yaml](board.yaml) 的 `signals`（`io3` 即 GPIO3）。引脚取舍依据：[ESP32-C3 GPIO 速查](https://lsun.net/posts/esp32-c3-gpio/)。
 
-I2C 总线 100 kHz：
-
-| 信号 | ESP32-C3 引脚 |
-|---|---|
-| SCL | GPIO3 |
-| SDA | GPIO4 |
+两颗传感器共用 100 kHz I2C 总线（`SCL`、`SDA`）：
 
 | 传感器 | 地址 | 说明 |
 |---|---|---|
@@ -20,20 +15,19 @@ I2C 总线 100 kHz：
 
 两个传感器都可热插拔：拔掉后对应读数为 `nan`，接上后一两秒内恢复。
 
-屏幕用 1.69 英寸 240×280 的 ST7789 圆角 IPS 屏，SPI 80 MHz，SCL/SDA/CS 走 IOMUX 才跑得到这个频率；RES 用的 GPIO2 是启动引脚，板上要有上拉（开发板一般自带）：
-
-| 信号 | ESP32-C3 引脚 |
-|---|---|
-| SCL | GPIO6 |
-| SDA | GPIO7 |
-| CS | GPIO10 |
-| DC | GPIO5 |
-| RES | GPIO2 |
-| BLK | GPIO1 |
+屏幕用 1.69 英寸 240×280 的 ST7789 圆角 IPS 屏。屏上的 SCL、SDA 是 SPI 的 `LCD_SCLK`、`LCD_MOSI`，不要接到 I2C 总线；RES 接 `LCD_RST`，其余按 `LCD_` 后的名称接线。SPI 跑 80 MHz 时，时钟、数据和片选要走 IOMUX。RES 用的 GPIO2 是启动引脚，板上要有上拉（开发板一般自带）。
 
 这种屏用的是 ST7789 240×320 显存中间的 280 行（偏移 20），IPS 模组要开颜色反转（默认开着，设置页可关）。版面只为这一种屏设计，坐标是绝对像素。
 
-按键接 GPIO9，按下拉低，用芯片内部上拉，开发板上这就是 BOOT 键。GPIO9 是启动引脚，复位时被拉低会进下载模式，所以只在开机后当按键。
+按键（`BUTTON`）用开发板的 BOOT 键，内部上拉，按下拉低。GPIO9 是启动引脚，复位时按住会进下载模式。
+
+改接线时编辑 `board.yaml`，在仓库根目录用 `pinplan` 校验并重新生成头文件，二者一起提交。正常编译不需要安装 `pinplan`。
+
+```sh
+pinplan validate board.yaml --chip esp32c3
+pinplan fw board.yaml -o components/board/include/board_pins.h
+pinplan scan board.yaml .
+```
 
 ## BLE 广播
 

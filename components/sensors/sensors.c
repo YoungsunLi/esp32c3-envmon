@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <math.h>
 
+#include "board_pins.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -68,8 +69,8 @@ void sensors_start(void)
     assert(lock != NULL);
     i2c_master_bus_config_t bus_cfg = {
         .i2c_port = I2C_NUM_0,
-        .scl_io_num = GPIO_NUM_3,
-        .sda_io_num = GPIO_NUM_4,
+        .scl_io_num = ENVMON_SCL,
+        .sda_io_num = ENVMON_SDA,
         .clk_source = I2C_CLK_SRC_DEFAULT,
         .glitch_ignore_cnt = 7, // IDF 推荐值
         .flags.enable_internal_pullup = true, // 约 45 kΩ 的弱上拉，传感器板没带上拉时兜底；100 kHz 短线实测可用

@@ -1,0 +1,16 @@
+chip: esp32c3
+prefix: ENVMON
+mcu:
+  designator: U1
+  device: ESP32-C3-MINI-1
+  libraryUuid: 0819f05c4eef4c71ace90d822a990e87
+signals:
+  SCL: io3
+  SDA: io4
+  LCD_SCLK: io6
+  LCD_MOSI: io7
+  LCD_CS: io10
+  LCD_DC: io5
+  LCD_RST: io2
+  LCD_BLK: io1
+  BUTTON: io9
