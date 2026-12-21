@@ -4,6 +4,7 @@
 [![ESP-IDF: v6.1.1](https://img.shields.io/badge/ESP--IDF-v6.1.1-00979D)](https://docs.espressif.com/projects/esp-idf/zh_CN/v6.1.1/esp32c3/index.html)
 [![BTHome: v2](https://img.shields.io/badge/BTHome-v2-0082FC?logo=bluetooth&logoColor=white)](https://bthome.io/format/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4CAF50)](LICENSE)
+[![最新固件](https://img.shields.io/github/v/release/YoungsunLi/esp32c3-envmon?label=固件)](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)
 
 ESP32-C3 环境监测仪，用 SCD30 测 CO₂ 浓度、SHT41 测温湿度。读数显示在 ST7789 屏幕上，同时通过蓝牙按 BTHome v2 格式广播。内置网页可查看历史趋势、校准传感器、配网和升级固件，无需云服务。
 
@@ -27,6 +28,14 @@ ESP32-C3 环境监测仪，用 SCD30 测 CO₂ 浓度、SHT41 测温湿度。读
 默认接线下，80 MHz SPI 的时钟、数据和片选走 IOMUX。屏幕复位脚使用的 GPIO2 是启动引脚，板上要有上拉。
 
 ## 快速开始
+
+### 首次烧录
+
+用 USB 数据线连接开发板，用电脑上的 Chrome 或 Edge 打开[在线刷机页](https://youngsunli.github.io/esp32c3-envmon/)，选择串口并确认安装。**在线安装会清空设备数据。** 完成后直接[配网](#首次配网)。
+
+手动烧录可从[最新发布](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)下载 `factory.bin`，按 `SHA256SUMS` 校验后写入地址 `0x0`。已有设备请用 `ota.bin` [升级](#日常使用)。
+
+### 从源码构建
 
 按[乐鑫入门指南](https://docs.espressif.com/projects/esp-idf/zh_CN/v6.1.1/esp32c3/get-started/index.html)安装并激活 ESP-IDF v6.1.1。在仓库根目录执行以下命令，把 `COM5` 换成实际端口。目标芯片已在 `sdkconfig.defaults` 中指定，首次构建需获取托管组件，无需安装 `pinplan`。
 
@@ -61,7 +70,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 **Wi-Fi**：设备在 NVS 中保存最多 5 个网络。开机或掉线后，先按信号强度依次尝试能搜到的网络，再尝试未搜到的网络。全部失败则开启热点，每 30 秒重试，联网 10 秒后关闭热点。网页指定的网络优先尝试，失败后恢复自动选择。
 
-**升级**：在「固件」页上传 `build/esp32c3-envmon.bin`。新固件连上 Wi-Fi 并取得 IP 后才确认有效，否则下次复位会回滚。此文件是应用镜像，首次烧写请用 `idf.py flash`。
+**升级**：在设备网页的「固件」页上传 [ota.bin](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest/download/ota.bin) 或自行构建的 `build/esp32c3-envmon.bin`，不要上传 `factory.bin`。新固件连上 Wi-Fi 并取得 IP 后才确认有效，否则下次复位会回滚。
 
 手机网页预览（示例数据）：
 
