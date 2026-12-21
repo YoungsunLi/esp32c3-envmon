@@ -6,7 +6,7 @@ menu "envmon"
         help
             Used as BLE advertising name, DHCP hostname, mDNS host (<name>.local)
             and setup hotspot name (<name>-setup).
-            At most 15 characters so it fits in the BLE advertisement.
+            At most 12 bytes so it fits in the BLE advertisement.
 
     config ENVMON_WIFI_SSID
         string "Wi-Fi SSID (seed)"

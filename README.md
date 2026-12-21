@@ -57,7 +57,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 **网页**：「读数」页显示露点、近 24 小时极值和历史趋势。设备通过 SNTP（`ntp.aliyun.com`、`cn.pool.ntp.org`）对时，无法访问外网时可由浏览器校时。设备时区固定为东八区。对时后，每分钟的平均值写入 `storage` 分区的 littlefs，每个样本 10 字节，按天分文件，网页可查询最近 50 天。
 
-**蓝牙**：设备名默认为 `envmon`，每秒发送一次不可连接的 [BTHome v2](https://bthome.io/format/) 明文广播，缺失的读数不发送。可使用 Home Assistant 的 BTHome 集成接收。当前广播不含 Flags，部分 BlueZ 接收端可能无法发现设备。
+**蓝牙**：设备名默认为 `envmon`，每秒发送一次不可连接的 [BTHome v2](https://bthome.io/format/) 明文广播，缺失的读数不发送。可使用 Home Assistant 的 BTHome 集成接收。
 
 **Wi-Fi**：设备在 NVS 中保存最多 5 个网络。开机或掉线后，先按信号强度依次尝试能搜到的网络，再尝试未搜到的网络。全部失败则开启热点，每 30 秒重试，联网 10 秒后关闭热点。网页指定的网络优先尝试，失败后恢复自动选择。
 
@@ -133,7 +133,7 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 
 ### 配置与调试
 
-`idf.py menuconfig` 的 `envmon` 菜单可修改设备名和预设 Wi-Fi。设备名最多 15 字节，同时用于 BLE、主机名、mDNS 和热点名（追加 `-setup`）。开机时仅在已保存网络列表为空时导入预设凭据。**凭据会编译进固件，分发镜像时请使用未填凭据的干净构建。**
+`idf.py menuconfig` 的 `envmon` 菜单可修改设备名和预设 Wi-Fi。设备名最多 12 字节，同时用于 BLE、主机名、mDNS 和热点名（追加 `-setup`）。开机时仅在已保存网络列表为空时导入预设凭据。**凭据会编译进固件，分发镜像时请使用未填凭据的干净构建。**
 
 本地 `sdkconfig` 会覆盖 `sdkconfig.defaults`。修改默认配置后执行 `idf.py set-target esp32c3` 重新生成，原文件保存为 `sdkconfig.old`。
 

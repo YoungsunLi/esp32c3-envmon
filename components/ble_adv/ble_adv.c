@@ -22,8 +22,9 @@ static const char *TAG = "ble_adv";
 
 #define REFRESH_MS 1000
 
-// 服务数据最多 14 字节，名字 AD 结构只剩 17 字节
-_Static_assert(sizeof CONFIG_ENVMON_DEVICE_NAME - 1 <= 15, "device name too long for BLE advertisement");
+// 31 字节减去 Flags（3）、满载服务数据（14）和名称字段头（2）。
+#define NAME_LEN (sizeof CONFIG_ENVMON_DEVICE_NAME - 1)
+_Static_assert(NAME_LEN <= 12, "BLE device name must not exceed 12 bytes");
 static struct ble_npl_callout refresh;
 
 // 写入一个"对象 id + 16 位小端值"，值缺失时不写
@@ -50,10 +51,11 @@ static void update_adv_data(void)
     len += put_object(&svc[len], BTHOME_OBJ_CO2, r.co2_ppm, 1);
 
     struct ble_hs_adv_fields fields = {
+        .flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
         .svc_data_uuid16 = svc,
         .svc_data_uuid16_len = len,
         .name = (const uint8_t *)CONFIG_ENVMON_DEVICE_NAME,
-        .name_len = sizeof CONFIG_ENVMON_DEVICE_NAME - 1,
+        .name_len = NAME_LEN,
         .name_is_complete = 1,
     };
     int rc = ble_gap_adv_set_fields(&fields); // 广播进行中也可以直接换数据
@@ -74,7 +76,7 @@ static void on_sync(void)
     update_adv_data();
     struct ble_gap_adv_params params = {
         .conn_mode = BLE_GAP_CONN_MODE_NON,
-        .disc_mode = BLE_GAP_DISC_MODE_NON,
+        .disc_mode = BLE_GAP_DISC_MODE_GEN,
         .itvl_min = BLE_GAP_ADV_ITVL_MS(REFRESH_MS),
         .itvl_max = BLE_GAP_ADV_ITVL_MS(REFRESH_MS),
     };
