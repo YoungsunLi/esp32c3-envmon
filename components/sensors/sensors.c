@@ -6,6 +6,7 @@
 #include "board_pins.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -18,7 +19,7 @@ static const char *TAG = "sensors";
 static SemaphoreHandle_t lock;
 static i2c_master_dev_handle_t sht4x, scd30;
 static bool scd30_present; // 读取任务维护：没接时每秒试着启动，读被 NACK 即视为拔掉，以此支持热插拔
-static TickType_t sht4x_settle_until; // 加热后温湿度偏高约一分钟，期间不发布
+static int64_t sht4x_settle_until_us;
 
 #define LOCKED(expr) ({ xSemaphoreTake(lock, portMAX_DELAY); esp_err_t err_ = (expr); xSemaphoreGive(lock); err_; })
 
@@ -30,15 +31,15 @@ static esp_err_t scd30_status(esp_err_t err)
 
 static void task(void *arg)
 {
-    readings_t r = {NAN, NAN, NAN};
     while (true) {
         xSemaphoreTake(lock, portMAX_DELAY);
-        esp_err_t err = sht4x_measure(sht4x, &r.temp_c, &r.rh);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "SHT41 read failed: %s", esp_err_to_name(err));
-        }
-        if (err != ESP_OK || (int32_t)(sht4x_settle_until - xTaskGetTickCount()) > 0) {
-            r.temp_c = r.rh = NAN;
+        readings_t r = readings_get();
+        if (esp_timer_get_time() >= sht4x_settle_until_us) {
+            esp_err_t err = sht4x_measure(sht4x, &r.temp_c, &r.rh);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "SHT41 read failed: %s", esp_err_to_name(err));
+                r.temp_c = r.rh = NAN;
+            }
         }
         if (!scd30_present && scd30_start(scd30) == ESP_OK) {
             scd30_present = true;
@@ -46,7 +47,7 @@ static void task(void *arg)
         }
         if (scd30_present) {
             float unused_t, unused_rh; // 温湿度以 SHT41 为准
-            err = scd30_read(scd30, &r.co2_ppm, &unused_t, &unused_rh);
+            esp_err_t err = scd30_read(scd30, &r.co2_ppm, &unused_t, &unused_rh);
             if (err == ESP_ERR_INVALID_RESPONSE) {
                 scd30_present = false;
                 ESP_LOGW(TAG, "SCD30 detached");
@@ -56,8 +57,8 @@ static void task(void *arg)
                 r.co2_ppm = NAN;
             }
         }
-        xSemaphoreGive(lock);
         readings_set(&r);
+        xSemaphoreGive(lock);
         ESP_LOGI(TAG, "%.2f C %.1f %%RH %.0f ppm", r.temp_c, r.rh, r.co2_ppm);
         vTaskDelay(pdMS_TO_TICKS(1000)); // 比 SCD30 的 2 s 测量间隔快，由 data-ready 把关，不会漏帧
     }
@@ -111,9 +112,16 @@ esp_err_t sensors_scd30_frc(uint16_t ppm)
 
 esp_err_t sensors_sht4x_heat(void)
 {
-    esp_err_t err = LOCKED(sht4x_heat(sht4x));
-    if (err == ESP_OK) {
-        sht4x_settle_until = xTaskGetTickCount() + pdMS_TO_TICKS(60000);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    readings_t r = readings_get();
+    esp_err_t err = ESP_ERR_NOT_ALLOWED;
+    if (r.temp_c < 65) { // 冷却中或断开时温度为 NAN，也不能加热
+        r.temp_c = r.rh = NAN;
+        readings_set(&r);
+        err = sht4x_heat(sht4x);
+        // 即使回读失败，传感器也可能已经加热。
+        sht4x_settle_until_us = esp_timer_get_time() + 60 * 1000000;
     }
+    xSemaphoreGive(lock);
     return err;
 }

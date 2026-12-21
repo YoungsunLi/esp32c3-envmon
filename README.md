@@ -103,7 +103,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 `POST /api/scd30/frc` 请求体如 `{"ppm":420}`（400–2000 ppm）。以给定浓度做强制校准，会覆盖自动校准学到的参数。
 
-`POST /api/sht4x/heat` 给 SHT41 加热 1 秒，随后一分钟内温湿度为 `null`。不要连续触发加热。[SHT4x 数据手册](https://sensirion.com/media/documents/33FD6951/6A7C10A0/HT_DS_Datasheet_SHT4x_V7.3.pdf)规定加热占空比不超过 10%。
+`POST /api/sht4x/heat` 给 SHT41 加热 1 秒。按 [SHT4x 数据手册](https://sensirion.com/media/documents/33FD6951/6A7C10A0/HT_DS_Datasheet_SHT4x_V7.3.pdf)要求，环境温度须低于 65 °C，加热占空比不得超过 10%。发出加热命令后冷却一分钟，期间温湿度为 `null`。温度缺失或达到 65 °C 时请求返回 409。
 
 ### 网络与升级
 

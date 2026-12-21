@@ -351,6 +351,10 @@ static esp_err_t on_frc(httpd_req_t *req)
 static esp_err_t on_heat(httpd_req_t *req)
 {
     esp_err_t err = sensors_sht4x_heat();
+    if (err == ESP_ERR_NOT_ALLOWED) {
+        err = httpd_resp_set_status(req, "409 Conflict");
+        return err == ESP_OK ? httpd_resp_sendstr(req, "请等温度读数恢复且低于 65 °C 后再试") : err;
+    }
     return err == ESP_OK ? httpd_resp_sendstr(req, "ok") : sensor_error(req, err);
 }
 

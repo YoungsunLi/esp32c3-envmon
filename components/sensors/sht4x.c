@@ -1,5 +1,7 @@
 #include "sht4x.h"
 
+#include <math.h>
+
 #include "sensirion.h"
 
 #define SHT4X_ADDR 0x44
@@ -24,9 +26,10 @@ esp_err_t sht4x_measure(i2c_master_dev_handle_t dev, float *temp_c, float *rh)
     if (err != ESP_OK) {
         return err;
     }
-    // 换算公式来自数据手册
     *temp_c = -45.0f + 175.0f * raw[0] / 65535.0f;
-    *rh = -6.0f + 125.0f * raw[1] / 65535.0f;
+    // 原始换算范围为 -6~119 %RH，历史记录和 BLE 都用无符号数表示湿度。
+    float humidity = -6.0f + 125.0f * raw[1] / 65535.0f;
+    *rh = fminf(100, fmaxf(0, humidity));
     return ESP_OK;
 }
 
