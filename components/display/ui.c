@@ -345,7 +345,8 @@ static void system_update(const wifi_status_t *w)
         lv_label_set_text(net_state, ascii_only(ssid) ? ssid : "已连接");
         lv_obj_set_style_text_color(net_state, lv_color_hex(C_INK), 0);
         lv_label_set_text(net_addr, w->ip);
-        snprintf(buf, sizeof buf, CONFIG_ENVMON_DEVICE_NAME ".local · −%d dBm · %s", -w->rssi, w->rssi > -60 ? "良好" : w->rssi > -70 ? "一般" : "弱");
+        snprintf(buf, sizeof buf, "%s.local · −%d dBm · %s", CONFIG_ENVMON_DEVICE_NAME, -w->rssi,
+                 w->rssi > -60 ? "良好" : w->rssi > -70 ? "一般" : "弱");
         lv_label_set_text(net_sub, buf);
     } else { // 设备状态词着色，和底部提示一致
         lv_label_set_text(net_state, w->ap ? "热点" : "未连接");
@@ -439,7 +440,7 @@ void ui_update(void)
     wifi_get_status(&w);
     char msg[64] = "";
     if (w.ap) {
-        snprintf(msg, sizeof msg, "热点 " CONFIG_ENVMON_DEVICE_NAME "-setup · 192.168.4.1");
+        snprintf(msg, sizeof msg, "热点 %s-setup · 192.168.4.1", CONFIG_ENVMON_DEVICE_NAME);
     } else if (w.target[0] != '\0') {
         snprintf(msg, sizeof msg, ascii_only(w.target) ? "连接 %s…" : "连接中…", w.target);
     } else if (w.current < 0) {

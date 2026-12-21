@@ -133,7 +133,7 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 
 ### 配置与调试
 
-`idf.py menuconfig` 的 `envmon` 菜单可修改设备名和预设 Wi-Fi。设备名最多 12 字节，同时用于 BLE、主机名、mDNS 和热点名（追加 `-setup`）。开机时仅在已保存网络列表为空时导入预设凭据。**凭据会编译进固件，分发镜像时请使用未填凭据的干净构建。**
+`idf.py menuconfig` 的 `envmon` 菜单可修改设备名和预设 Wi-Fi。设备名用于 BLE、主机名、mDNS 和热点名（追加 `-setup`），限 1～12 个 ASCII 字母、数字或连字符（`-`），首尾不能是连字符。开机时仅在已保存网络列表为空时导入预设凭据。**凭据会编译进固件，分发镜像时请使用未填凭据的干净构建。**
 
 本地 `sdkconfig` 会覆盖 `sdkconfig.defaults`。修改默认配置后执行 `idf.py set-target esp32c3` 重新生成，原文件保存为 `sdkconfig.old`。
 
