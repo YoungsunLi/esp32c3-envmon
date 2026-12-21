@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 构建默认固件
+        run: >-
+          docker run --rm -v "$GITHUB_WORKSPACE:/project" -w /project
+          -e IDF_GIT_SAFE_DIR=/project
+          espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
+          idf.py build
+      - name: 检查依赖锁文件
+        run: git diff --exit-code HEAD -- dependencies.lock
