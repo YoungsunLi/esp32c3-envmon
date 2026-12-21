@@ -2,8 +2,10 @@
 
 #include <assert.h>
 #include <dirent.h>
-#include <stdbool.h>
+#include <errno.h>
 #include <math.h>
+#include <stdbool.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,7 +48,7 @@ static bool is_day_name(const char *name)
     return true;
 }
 
-// 样本文件数和最旧的一天；打不开目录时返回 -1
+// 扫描失败返回 -1，避免用不完整的目录结果清理文件。
 static int scan(uint32_t *oldest)
 {
     DIR *dir = opendir(ROOT);
@@ -56,7 +58,12 @@ static int scan(uint32_t *oldest)
     }
     int count = 0;
     *oldest = UINT32_MAX;
-    for (struct dirent *e; (e = readdir(dir)) != NULL;) {
+    while (true) {
+        errno = 0;
+        struct dirent *e = readdir(dir);
+        if (e == NULL) {
+            break;
+        }
         if (!is_day_name(e->d_name)) {
             continue;
         }
@@ -66,14 +73,24 @@ static int scan(uint32_t *oldest)
             *oldest = day;
         }
     }
-    closedir(dir);
+    int err = errno;
+    if (closedir(dir) != 0 || err != 0) {
+        ESP_LOGE(TAG, "scan " ROOT " failed: %d", err ? err : errno);
+        return -1;
+    }
     return count;
 }
 
-static void prune(void)
+// 只在清理完成后发布天数，避免网页和屏幕读到新旧文件同时存在的中间状态。
+static atomic_int stored_days;
+static uint32_t last_day;
+
+static void prune(uint32_t day)
 {
+    last_day = UINT32_MAX;
     uint32_t oldest;
-    while (scan(&oldest) > HISTORY_DAYS) {
+    int count;
+    while ((count = scan(&oldest)) > HISTORY_DAYS) {
         char path[32];
         day_path(path, sizeof path, oldest);
         if (unlink(path) != 0) {
@@ -81,12 +98,20 @@ static void prune(void)
             return;
         }
     }
+    if (count >= 0) {
+        stored_days = count;
+        // 时钟回拨时，刚写入的文件也可能是被删掉的那一个。
+        if (day >= oldest) {
+            last_day = day;
+        }
+    }
 }
 
 static void append(const sample_t *s)
 {
+    uint32_t day = s->minute / 1440;
     char path[32];
-    day_path(path, sizeof path, s->minute / 1440);
+    day_path(path, sizeof path, day);
     FILE *f = fopen(path, "ab");
     if (f == NULL) {
         ESP_LOGE(TAG, "open %s failed", path);
@@ -95,7 +120,12 @@ static void append(const sample_t *s)
     if (fwrite(s, sizeof *s, 1, f) != 1) {
         ESP_LOGE(TAG, "write %s failed", path);
     }
-    fclose(f);
+    if (fclose(f) != 0) {
+        ESP_LOGE(TAG, "close %s failed", path);
+    }
+    if (day != last_day) {
+        prune(day);
+    }
 }
 
 // 每秒累加读数，分钟变化时写入这一分钟的平均值
@@ -127,9 +157,6 @@ static void task(void *arg)
             .rh = acc.nrh ? lround(acc.rh / acc.nrh * 100) : NONE_U16,
         };
         append(&s);
-        if (now / 1440 != minute / 1440) {
-            prune();
-        }
         memset(&acc, 0, sizeof acc);
         minute = now;
     }
@@ -143,6 +170,7 @@ void history_start(void)
         .format_if_mount_failed = true,
     };
     ESP_ERROR_CHECK(esp_vfs_littlefs_register(&conf));
+    prune(UINT32_MAX);
     BaseType_t ok = xTaskCreate(task, "history", 4096, NULL, 3, NULL);
     assert(ok == pdPASS);
 }
@@ -188,7 +216,5 @@ time_t history_query(uint32_t minutes, history_point_t *out, size_t n)
 
 int history_days(void)
 {
-    uint32_t oldest;
-    int count = scan(&oldest);
-    return count < 0 ? 0 : count;
+    return stored_days;
 }
