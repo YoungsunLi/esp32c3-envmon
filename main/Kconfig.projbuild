@@ -12,12 +12,15 @@ menu "envmon"
         string "Wi-Fi SSID (seed)"
         default ""
         help
-            Copied into the saved-network list when that list is empty (first boot);
-            networks are managed on the web page after that. Leave empty to start
-            with the setup hotspot only. Stored only in the local sdkconfig.
+            Imported at boot only when no networks are saved. Leave empty to
+            configure Wi-Fi on the web page. Seed credentials are compiled into
+            the firmware; leave both fields empty for distribution.
 
     config ENVMON_WIFI_PASSWORD
         string "Wi-Fi password (seed)"
         default ""
+        help
+            The password is compiled into the firmware. Leave it empty for
+            open networks and for builds you distribute.
 
 endmenu

@@ -8,6 +8,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_system.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -26,6 +27,8 @@ static const char *TAG = "wifi";
 #define BIT_GOT_IP BIT1
 #define BIT_DISCONNECTED BIT2
 #define BIT_REQUEST BIT3
+#define BIT_STOP BIT4
+#define BIT_STOPPED BIT5
 
 typedef struct {
     char ssid[33];
@@ -143,6 +146,32 @@ static void lost(void)
     xSemaphoreGive(lock);
 }
 
+static void stop_task(void)
+{
+    xEventGroupSetBits(events, BIT_STOP);
+    xEventGroupWaitBits(events, BIT_STOPPED, pdFALSE, pdFALSE, portMAX_DELAY);
+}
+
+// 只在不持锁、驱动调用已返回的等待点退出，不能在扫描或写 NVS 途中强删任务。
+static EventBits_t wait_for(EventBits_t mask, BaseType_t clear, TickType_t timeout)
+{
+    EventBits_t bits = xEventGroupWaitBits(events, mask | BIT_STOP, clear, pdFALSE, timeout);
+    if (bits & BIT_STOP) {
+        xEventGroupSetBits(events, BIT_STOPPED);
+        vTaskDelete(NULL);
+    }
+    return bits & mask;
+}
+
+static void disconnect(void)
+{
+    esp_err_t err = esp_wifi_disconnect();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "disconnect: %s", esp_err_to_name(err));
+    }
+    wait_for(BIT_DISCONNECTED, pdTRUE, pdMS_TO_TICKS(2000));
+}
+
 // 连一个已保存的网络，最多等 15 秒
 static bool attempt(const char *ssid)
 {
@@ -162,20 +191,18 @@ static bool attempt(const char *ssid)
     ESP_LOGI(TAG, "connecting to %s", ssid);
     if (current >= 0) {
         vTaskDelay(pdMS_TO_TICKS(500)); // 切换是网页发起的，让那个请求的响应先发出去
-        esp_wifi_disconnect();          // 只在重启前 Wi-Fi 已停时失败，下面的 connect 会报出来
-        xEventGroupWaitBits(events, BIT_DISCONNECTED, pdTRUE, pdFALSE, pdMS_TO_TICKS(2000));
+        disconnect();
         lost();
     }
     xEventGroupClearBits(events, BIT_GOT_IP | BIT_DISCONNECTED);
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
     bool ok = false;
-    esp_err_t err = esp_wifi_connect(); // 重启前 Wi-Fi 已被 stop，这时会失败，任务随后就没事可做了
+    esp_err_t err = esp_wifi_connect();
     if (err == ESP_OK) {
-        EventBits_t bits = xEventGroupWaitBits(events, BIT_GOT_IP | BIT_DISCONNECTED, pdTRUE, pdFALSE, pdMS_TO_TICKS(15000));
-        ok = (bits & (BIT_GOT_IP | BIT_DISCONNECTED)) == BIT_GOT_IP;
+        EventBits_t bits = wait_for(BIT_GOT_IP | BIT_DISCONNECTED, pdTRUE, pdMS_TO_TICKS(15000));
+        ok = bits == BIT_GOT_IP;
         if (bits == 0) { // 超时：收回驱动里还在进行的尝试，下一次 connect 才能干净开始
-            esp_wifi_disconnect();
-            xEventGroupWaitBits(events, BIT_DISCONNECTED, pdTRUE, pdFALSE, pdMS_TO_TICKS(2000));
+            disconnect();
         }
     } else {
         ESP_LOGW(TAG, "connect: %s", esp_err_to_name(err));
@@ -244,18 +271,18 @@ static bool connect_any(void)
 
 static void task(void *arg)
 {
-    xEventGroupWaitBits(events, BIT_STARTED, pdTRUE, pdFALSE, portMAX_DELAY);
+    wait_for(BIT_STARTED, pdTRUE, portMAX_DELAY);
     for (;;) {
         if (!connect_any()) {
             set_ap(true);
-            xEventGroupWaitBits(events, BIT_REQUEST, pdFALSE, pdFALSE, pdMS_TO_TICKS(30000)); // 每 30 秒重试，有新请求就不等
+            wait_for(BIT_REQUEST, pdFALSE, pdMS_TO_TICKS(30000)); // 每 30 秒重试，有新请求就不等
             continue;
         }
         // 热点再留 10 秒，让配网页面拿到结果
-        if (ap_on && !(xEventGroupWaitBits(events, BIT_DISCONNECTED, pdFALSE, pdFALSE, pdMS_TO_TICKS(10000)) & BIT_DISCONNECTED)) {
+        if (ap_on && !wait_for(BIT_DISCONNECTED, pdFALSE, pdMS_TO_TICKS(10000))) {
             set_ap(false);
         }
-        EventBits_t bits = xEventGroupWaitBits(events, BIT_DISCONNECTED | BIT_REQUEST, pdFALSE, pdFALSE, portMAX_DELAY);
+        EventBits_t bits = wait_for(BIT_DISCONNECTED | BIT_REQUEST, pdFALSE, portMAX_DELAY);
         if (bits & BIT_DISCONNECTED) {
             xEventGroupClearBits(events, BIT_DISCONNECTED);
             lost();
@@ -289,7 +316,11 @@ void wifi_start(void)
 
     ESP_ERROR_CHECK(mdns_init());
     ESP_ERROR_CHECK(mdns_hostname_set(CONFIG_ENVMON_DEVICE_NAME));
-    xTaskCreate(task, "wifi", 4096, NULL, 3, NULL);
+    if (xTaskCreate(task, "wifi", 4096, NULL, 3, NULL) != pdPASS) {
+        abort();
+    }
+    // 关机回调逆序执行，须先让重连任务退出，否则 esp_wifi_stop 发出的掉线事件会触发重连。
+    ESP_ERROR_CHECK(esp_register_shutdown_handler(stop_task));
 }
 
 void wifi_get_status(wifi_status_t *out)
@@ -337,7 +368,7 @@ int wifi_scan(wifi_ap_t *out, size_t max)
             }
         }
         free(recs);
-    } else if (err != ESP_ERR_WIFI_STATE && err != ESP_ERR_WIFI_NOT_STARTED) { // 正在连接、重启前已停
+    } else if (err != ESP_ERR_WIFI_STATE && err != ESP_ERR_WIFI_NOT_STARTED) {
         ESP_ERROR_CHECK(err);
     }
     xSemaphoreGive(scan_lock);
