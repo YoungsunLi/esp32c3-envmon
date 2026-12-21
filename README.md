@@ -153,7 +153,7 @@ pinplan scan board.yaml .
 
 ### 代码结构
 
-`main/` 按顺序启动各组件，屏幕最后启动。其余代码位于 `components/`：
+`main/` 负责启动各组件。其余代码位于 `components/`：
 
 | 组件 | 职责 |
 |---|---|
