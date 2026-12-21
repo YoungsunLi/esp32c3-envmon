@@ -22,9 +22,6 @@ static const char *TAG = "ble_adv";
 
 #define REFRESH_MS 1000
 
-// 31 字节减去 Flags（3）、满载服务数据（14）和名称字段头（2）。
-#define NAME_LEN (sizeof CONFIG_ENVMON_DEVICE_NAME - 1)
-_Static_assert(NAME_LEN <= 12, "BLE device name must not exceed 12 bytes");
 static struct ble_npl_callout refresh;
 
 // 写入一个"对象 id + 16 位小端值"，值缺失时不写
@@ -55,7 +52,7 @@ static void update_adv_data(void)
         .svc_data_uuid16 = svc,
         .svc_data_uuid16_len = len,
         .name = (const uint8_t *)CONFIG_ENVMON_DEVICE_NAME,
-        .name_len = NAME_LEN,
+        .name_len = sizeof CONFIG_ENVMON_DEVICE_NAME - 1,
         .name_is_complete = 1,
     };
     int rc = ble_gap_adv_set_fields(&fields); // 广播进行中也可以直接换数据

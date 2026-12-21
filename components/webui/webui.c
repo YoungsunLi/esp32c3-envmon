@@ -184,9 +184,9 @@ static esp_err_t on_status(httpd_req_t *req)
     }
     char body[512];
     snprintf(body, sizeof body,
-             "{\"name\":\"" CONFIG_ENVMON_DEVICE_NAME "\",\"version\":\"%s\",\"built\":\"%s %s\",\"partition\":\"%s\",\"uptime_s\":%lld,\"free_heap\":%lu,"
+             "{\"name\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\",\"partition\":\"%s\",\"uptime_s\":%lld,\"free_heap\":%lu,"
              "\"history_days\":%d,\"history_max_days\":%d,\"time\":%lld,\"time_source\":%s,%s,\"ap\":%s}",
-             app->version, app->date, app->time, esp_ota_get_running_partition()->label,
+             CONFIG_ENVMON_DEVICE_NAME, app->version, app->date, app->time, esp_ota_get_running_partition()->label,
              (long long)(esp_timer_get_time() / 1000000), (unsigned long)esp_get_free_heap_size(), history_days(),
              HISTORY_DAYS, (long long)time(NULL), src_json, net, w.ap ? "true" : "false");
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
