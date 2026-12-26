@@ -30,6 +30,12 @@ esp_err_t sensirion_write_word(i2c_master_dev_handle_t dev, uint16_t cmd, uint16
     return sensirion_write(dev, frame, sizeof frame);
 }
 
+void sensirion_temp_rh(const uint16_t raw[2], float *temp_c, float *rh)
+{
+    *temp_c = -45.0f + 175.0f * raw[0] / 65535.0f;
+    *rh = 100.0f * raw[1] / 65535.0f;
+}
+
 esp_err_t scd_read_cmd(i2c_master_dev_handle_t dev, uint16_t cmd, uint16_t *words, size_t n)
 {
     uint8_t buf[] = {cmd >> 8, cmd};

@@ -57,14 +57,13 @@ static void sample_co2(readings_t *r)
         }
         ESP_LOGI(TAG, "%s attached", r->co2_sensor);
     }
-    float unused_t, unused_rh;
-    esp_err_t err = co2 == SCD30 ? scd30_read(scd30, &r->co2_ppm, &unused_t, &unused_rh)
-                                 : scd4x_read(&r->co2_ppm);
+    esp_err_t err = co2 == SCD30 ? scd30_read(scd30, &r->co2_ppm, &r->temp_c, &r->rh)
+                                 : scd4x_read(&r->co2_ppm, &r->temp_c, &r->rh);
     if (err == ESP_OK || err == ESP_ERR_NOT_FINISHED) {
         return;
     }
     ESP_LOGW(TAG, "%s read failed: %s", r->co2_sensor, esp_err_to_name(err));
-    r->co2_ppm = NAN;
+    r->co2_ppm = r->temp_c = r->rh = NAN;
     if (err == ESP_ERR_INVALID_RESPONSE || err == ESP_ERR_TIMEOUT) {
         co2 = NO_CO2;
         r->co2_sensor = NULL;
@@ -73,11 +72,14 @@ static void sample_co2(readings_t *r)
 
 static void task(void *arg)
 {
+    // CO₂ 模块出数较慢，单独留存整帧，避免把独立温湿度读数当作内置读数沿用。
+    readings_t scd = readings_get();
     while (true) {
         xSemaphoreTake(lock, portMAX_DELAY);
-        readings_t r = readings_get();
+        sample_co2(&scd);
+        readings_t r = scd;
+        r.temp_rh_sensor = scd.co2_sensor;
         temp_rh_sample(&r);
-        sample_co2(&r);
         readings_set(&r);
         xSemaphoreGive(lock);
         ESP_LOGI(TAG, "%.2f C %.1f %%RH %.0f ppm", r.temp_c, r.rh, r.co2_ppm);
