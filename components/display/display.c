@@ -65,7 +65,7 @@ static void set_on(bool on)
 {
     display_settings_t s = settings;
     s.on = on;
-    ESP_ERROR_CHECK(display_set(s));
+    ESP_ERROR_CHECK(display_set(s, true));
 }
 
 // 按住够 2 次采样才算按下（消抖），松手算短按：翻页，熄屏时只点亮；按住满 LONG_PRESS 当场算长按：熄屏或点亮，之后松手不再算
@@ -149,19 +149,21 @@ display_settings_t display_get(void)
     return s;
 }
 
-esp_err_t display_set(display_settings_t s)
+esp_err_t display_set(display_settings_t s, bool set_power)
 {
+    lvgl_port_lock(0);
+    if (!set_power) {
+        s.on = settings.on;
+    }
     esp_err_t err = nvs_set_blob(nvs, "screen", &s, sizeof s);
     if (err == ESP_OK) {
         err = nvs_commit(nvs);
     }
-    if (err != ESP_OK) {
-        return err;
+    if (err == ESP_OK) {
+        settings = s;
+        apply_panel();
+        apply_backlight();
     }
-    lvgl_port_lock(0);
-    settings = s;
-    apply_panel();
-    apply_backlight();
     lvgl_port_unlock();
-    return ESP_OK;
+    return err;
 }

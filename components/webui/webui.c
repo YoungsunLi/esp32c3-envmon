@@ -103,11 +103,14 @@ static cJSON *parse_body(httpd_req_t *req, char *buf, size_t cap)
     return json;
 }
 
-// 传感器操作的错误映射：没接 404，其余 500
 static esp_err_t sensor_error(httpd_req_t *req, esp_err_t err)
 {
     if (err == ESP_ERR_NOT_FOUND) {
-        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "SCD30 not connected");
+        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "指定的传感器未连接");
+    }
+    if (err == ESP_ERR_NOT_ALLOWED) {
+        err = httpd_resp_set_status(req, "409 Conflict");
+        return err == ESP_OK ? httpd_resp_sendstr(req, "请等 CO₂ 连续测量满 3 分钟且读数稳定后再校准") : err;
     }
     return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
 }
@@ -218,27 +221,33 @@ static const char *const SEASONS[] = {"auto", "summer", "winter"};
 
 static esp_err_t send_settings(httpd_req_t *req)
 {
-    scd30_settings_t s;
-    esp_err_t err = sensors_scd30_get(&s);
+    co2_settings_t s;
+    esp_err_t err = sensors_co2_get(&s);
     if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
         return sensor_error(req, err);
     }
-    char scd30[48] = "null";
+    char sensor[64];
+    const char *scd30 = "null", *scd4x = "null";
     if (err == ESP_OK) {
-        snprintf(scd30, sizeof scd30, "{\"asc\":%s,\"altitude_m\":%u}", s.asc ? "true" : "false", s.altitude_m);
+        snprintf(sensor, sizeof sensor, "{\"model\":\"%s\",\"asc\":%s,\"altitude_m\":%u}", s.model, s.asc ? "true" : "false", s.altitude_m);
+        if (strcmp(s.model, "SCD30") == 0) {
+            scd30 = sensor;
+        } else {
+            scd4x = sensor;
+        }
     }
     display_settings_t d = display_get();
-    char body[256];
+    char body[288];
     snprintf(body, sizeof body,
-             "{\"scd30\":%s,\"season\":\"%s\",\"screen\":{\"on\":%s,\"brightness\":%u,\"night_brightness\":%u,\"night_from\":%u,\"night_to\":%u,"
+             "{\"scd30\":%s,\"scd4x\":%s,\"season\":\"%s\",\"screen\":{\"on\":%s,\"brightness\":%u,\"night_brightness\":%u,\"night_from\":%u,\"night_to\":%u,"
              "\"flip\":%s,\"invert\":%s}}",
-             scd30, SEASONS[comfort_season()], d.on ? "true" : "false", d.brightness, d.night_brightness, d.night_from, d.night_to,
+             scd30, scd4x, SEASONS[comfort_season()], d.on ? "true" : "false", d.brightness, d.night_brightness, d.night_from, d.night_to,
              d.flip ? "true" : "false", d.invert ? "true" : "false");
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
 // 屏幕设置的字段，都可选；不合法返回原因，没有屏幕字段时 changed 为 false
-static const char *parse_screen(cJSON *json, display_settings_t *d, bool *changed)
+static const char *parse_screen(cJSON *json, display_settings_t *d, bool *changed, bool *set_power)
 {
     static const struct {
         const char *key;
@@ -275,13 +284,16 @@ static const char *parse_screen(cJSON *json, display_settings_t *d, bool *change
             snprintf(reason, sizeof reason, "%s must be true or false", BOOLS[i].key);
             return reason;
         }
-        *(bool *)((char *)d + BOOLS[i].offset) = cJSON_IsTrue(v);
+        bool *field = (bool *)((char *)d + BOOLS[i].offset);
+        *field = cJSON_IsTrue(v);
+        if (field == &d->on) {
+            *set_power = true;
+        }
         *changed = true;
     }
     return NULL;
 }
 
-// 请求体 JSON，字段都可选：asc（布尔）、altitude_m（0~5000）、season（auto|summer|winter），以及屏幕设置的各字段
 static esp_err_t on_settings_post(httpd_req_t *req)
 {
     char body[256];
@@ -289,68 +301,66 @@ static esp_err_t on_settings_post(httpd_req_t *req)
     if (json == NULL) {
         return ESP_OK;
     }
-    esp_err_t err = ESP_OK;
-    const char *bad = NULL;
     cJSON *asc = cJSON_GetObjectItem(json, "asc"), *alt = cJSON_GetObjectItem(json, "altitude_m"),
-          *season = cJSON_GetObjectItem(json, "season");
-    if (asc != NULL) {
-        if (!cJSON_IsBool(asc)) {
-            bad = "asc must be true or false";
-        } else {
-            err = sensors_scd30_set_asc(cJSON_IsTrue(asc));
+          *model = cJSON_GetObjectItem(json, "co2_sensor"), *season = cJSON_GetObjectItem(json, "season");
+    display_settings_t d = display_get();
+    bool changed, set_power = false;
+    const char *bad = parse_screen(json, &d, &changed, &set_power);
+    // 旧客户端不发型号，只能写 SCD30。
+    const char *target = model ? cJSON_GetStringValue(model) : "SCD30";
+    int max_alt = target && strcmp(target, "SCD30") == 0 ? 5000 : 3000;
+    int season_index = 0;
+    if (season) {
+        const char *name = cJSON_GetStringValue(season);
+        while (name && season_index < 3 && strcmp(name, SEASONS[season_index]) != 0) {
+            season_index++;
+        }
+        if (!name || season_index == 3) {
+            bad = "season must be auto|summer|winter";
         }
     }
-    if (err == ESP_OK && bad == NULL && alt != NULL) {
-        if (!cJSON_IsNumber(alt) || alt->valuedouble < 0 || alt->valuedouble > 5000) {
-            bad = "altitude_m must be 0~5000";
-        } else {
-            err = sensors_scd30_set_altitude(alt->valueint);
-        }
+    if (!target) {
+        bad = "co2_sensor must be a model name";
+    } else if (asc && !cJSON_IsBool(asc)) {
+        bad = "asc must be true or false";
+    } else if (alt && (!cJSON_IsNumber(alt) || alt->valuedouble != alt->valueint || alt->valueint < 0 || alt->valueint > max_alt)) {
+        bad = "altitude_m must be an integer in 0~5000 (SCD30) or 0~3000 (SCD4x)";
     }
-    if (err == ESP_OK && bad == NULL && season != NULL) {
-        bad = "season must be auto|summer|winter";
-        for (uint8_t i = 0; cJSON_IsString(season) && i < 3; i++) {
-            if (strcmp(season->valuestring, SEASONS[i]) == 0) {
-                err = comfort_set_season(i);
-                bad = NULL;
-                break;
-            }
-        }
-    }
-    if (err == ESP_OK && bad == NULL) {
-        display_settings_t d = display_get();
-        bool changed;
-        bad = parse_screen(json, &d, &changed);
-        if (bad == NULL && changed) {
-            err = display_set(d);
-        }
-    }
-    cJSON_Delete(json);
-    if (bad != NULL) {
+    if (bad) {
+        cJSON_Delete(json);
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, bad);
     }
-    if (err != ESP_OK) {
-        return sensor_error(req, err);
+    esp_err_t err = ESP_OK;
+    if (asc || alt) {
+        bool on = cJSON_IsTrue(asc);
+        uint16_t meters = alt ? alt->valueint : 0;
+        err = sensors_co2_set(target, asc ? &on : NULL, alt ? &meters : NULL);
     }
-    return send_settings(req);
+    if (err == ESP_OK && season) {
+        err = comfort_set_season(season_index);
+    }
+    cJSON_Delete(json);
+    if (err == ESP_OK && changed) {
+        err = display_set(d, set_power);
+    }
+    return err == ESP_OK ? send_settings(req) : sensor_error(req, err);
 }
 
-// 请求体 {"ppm":420}，以当前读数为该浓度做强制校准
 static esp_err_t on_frc(httpd_req_t *req)
 {
-    char body[32];
+    char body[96];
     cJSON *json = parse_body(req, body, sizeof body);
     if (json == NULL) {
         return ESP_OK;
     }
     cJSON *ppm = cJSON_GetObjectItem(json, "ppm");
-    bool ok = cJSON_IsNumber(ppm) && ppm->valueint >= 400 && ppm->valueint <= 2000;
-    int value = ok ? ppm->valueint : 0;
-    cJSON_Delete(json);
-    if (!ok) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "ppm must be 400~2000");
+    const char *model = req->user_ctx ? req->user_ctx : cJSON_GetStringValue(cJSON_GetObjectItem(json, "co2_sensor"));
+    if (!model || !cJSON_IsNumber(ppm) || ppm->valuedouble != ppm->valueint || ppm->valueint < 400 || ppm->valueint > 2000) {
+        cJSON_Delete(json);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "请指定传感器型号和 400–2000 ppm 的整数参考值");
     }
-    esp_err_t err = sensors_scd30_frc(value);
+    esp_err_t err = sensors_co2_frc(model, ppm->valueint);
+    cJSON_Delete(json);
     return err == ESP_OK ? httpd_resp_sendstr(req, "ok") : sensor_error(req, err);
 }
 
@@ -531,7 +541,7 @@ static esp_err_t on_ota(httpd_req_t *req)
 void webui_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 16;
+    cfg.max_uri_handlers = 17;
     httpd_handle_t server;
     ESP_ERROR_CHECK(httpd_start(&server, &cfg));
     const httpd_uri_t routes[] = {
@@ -543,7 +553,8 @@ void webui_start(void)
         {.uri = "/api/time", .method = HTTP_POST, .handler = on_time},
         {.uri = "/api/settings", .method = HTTP_GET, .handler = send_settings},
         {.uri = "/api/settings", .method = HTTP_POST, .handler = on_settings_post},
-        {.uri = "/api/scd30/frc", .method = HTTP_POST, .handler = on_frc},
+        {.uri = "/api/scd30/frc", .method = HTTP_POST, .handler = on_frc, .user_ctx = "SCD30"},
+        {.uri = "/api/co2/frc", .method = HTTP_POST, .handler = on_frc},
         {.uri = "/api/sht4x/heat", .method = HTTP_POST, .handler = on_heat},
         {.uri = "/api/wifi", .method = HTTP_GET, .handler = on_wifi},
         {.uri = "/api/wifi", .method = HTTP_POST, .handler = on_wifi_add},

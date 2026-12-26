@@ -54,7 +54,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 多个独立温湿度传感器同接时地址不能冲突；按 `0x44`、`0x45`、`0x46`、`0x40` 的顺序识别，只用第一个，读失败后才重新选择。
 
-两类传感器都支持热插拔。没有有效读数时串口显示 `nan`，接入后等首个有效样本即可恢复。SCD30 默认每 2 秒测量一次，SCD40 和 SCD41 每 5 秒一次。网页校准和海拔补偿仅支持 SCD30。启动时若看到 NimBLE 的 `Failed to persist local IRK`，纯广播不需要保存密钥，可以忽略。
+两类传感器都支持热插拔。没有有效读数时串口显示 `nan`，接入后等首个有效样本即可恢复。SCD30 默认每 2 秒测量一次，SCD40 和 SCD41 每 5 秒一次。启动时若看到 NimBLE 的 `Failed to persist local IRK`，纯广播不需要保存密钥，可以忽略。
 
 ### 首次配网
 
@@ -102,19 +102,19 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 ### 设置与传感器
 
-`GET /api/settings` 返回 SCD30 设置（未接时为 `null`）、季节和屏幕设置：
+`GET /api/settings` 返回 CO₂ 模块设置、季节和屏幕设置。`scd30`、`scd4x` 只返回当前使用的模块，未使用的为 `null`。SCD40/41 的设置在接入或修改时读取，查看网页不会中断测量。
 
 ```json
-{"scd30":{"asc":false,"altitude_m":0},"season":"auto","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true}}
+{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true}}
 ```
 
 `POST /api/settings` 接受**扁平** JSON，例如 `{"brightness":60,"asc":true}`。字段均可选：
 
-- `asc`（布尔）、`altitude_m`（0–5000）：写入 SCD30 的非易失存储。
+- `asc`（布尔）、`altitude_m`（整数，SCD30 为 0–5000 米，SCD40/41 为 0–3000 米）：保存在传感器中。用 `co2_sensor` 指定型号，例如 `{"co2_sensor":"SCD41","altitude_m":120}`；省略型号只能写 SCD30。SCD40/41 仅在值变化时写 EEPROM，写入后重启测量，约 5 秒后恢复读数。
 - `season`（`auto` / `summer` / `winter`）：设置温湿度舒适区。
 - `on`、`flip`、`invert`（布尔），`brightness`、`night_brightness`（0–100），`night_from`、`night_to`（整点 0–23）：屏幕设置立即生效。夜间时段可跨午夜，起止相同则不启用。季节和屏幕设置存入设备 NVS。
 
-`POST /api/scd30/frc` 请求体如 `{"ppm":420}`（400–2000 ppm）。以给定浓度做强制校准，会覆盖自动校准学到的参数。
+`POST /api/co2/frc` 以已知浓度强制校准，例如 `{"co2_sensor":"SCD40","ppm":420}`（整数，400–2000 ppm）。先设置海拔，再在稳定的参考气体中连续测量至少 3 分钟。SCD40/41 测量时间不足时返回 409，修改设置重启测量后需重新计时。`POST /api/scd30/frc` 仍接受 `{"ppm":420}`，只用于 SCD30。
 
 `POST /api/sht4x/heat` 给 SHT4x 加热 1 秒。按 [SHT4x 数据手册](https://sensirion.com/media/documents/33FD6951/6A7C10A0/HT_DS_Datasheet_SHT4x_V7.3.pdf)要求，环境温度须低于 65 °C，加热占空比不得超过 10%。发出加热命令后冷却一分钟，期间温湿度为 `null`。未识别到 SHT4x、温度缺失或达到 65 °C 时请求返回 409。
 

@@ -15,6 +15,8 @@ void sensirion_temp_rh(const uint16_t raw[2], float *temp_c, float *rh);
 
 esp_err_t scd_read_cmd(i2c_master_dev_handle_t dev, uint16_t cmd, uint16_t *words, size_t n);
 
+esp_err_t sensirion_receive(i2c_master_dev_handle_t dev, uint32_t delay_us, uint16_t *words, size_t n);
+
 // 发送命令，等 delay_us 后读 n 个字；CRC 不符返回 ESP_ERR_INVALID_CRC，其余错误来自 I2C 驱动
 esp_err_t sensirion_read(i2c_master_dev_handle_t dev, const uint8_t *cmd, size_t cmd_len, uint32_t delay_us,
                          uint16_t *words, size_t n);
