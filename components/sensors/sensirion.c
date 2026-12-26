@@ -47,12 +47,14 @@ esp_err_t sensirion_read(i2c_master_dev_handle_t dev, const uint8_t *cmd, size_t
                          uint16_t *words, size_t n)
 {
     esp_err_t err = sensirion_write(dev, cmd, cmd_len);
-    if (err != ESP_OK) {
-        return err;
-    }
-    usleep(delay_us); // 不足一个 tick 时忙等，否则按 tick 向上取整并让出 CPU
+    return err == ESP_OK ? sensirion_receive(dev, delay_us, words, n) : err;
+}
+
+esp_err_t sensirion_receive(i2c_master_dev_handle_t dev, uint32_t delay_us, uint16_t *words, size_t n)
+{
+    usleep(delay_us);
     uint8_t buf[3 * n];
-    err = i2c_master_receive(dev, buf, sizeof buf, XFER_TIMEOUT_MS);
+    esp_err_t err = i2c_master_receive(dev, buf, sizeof buf, XFER_TIMEOUT_MS);
     if (err != ESP_OK) {
         return err;
     }

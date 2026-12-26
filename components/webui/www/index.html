@@ -102,7 +102,7 @@
   .row .main b { font-weight: 600; white-space: nowrap; }
   .row .desc { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
   .row .ctl, .net .ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  #co2group:not(.scd30) .row { display: none; }
+  #co2group:not([data-model]) .row { display: none; }
   input[type="number"], input[type="text"], input[type="password"] { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; }
   input[type="number"] { font-family: var(--num); width: 76px; font-variant-numeric: tabular-nums; }
   input[type="text"], input[type="password"] { flex: 1; min-width: 0; max-width: 220px; }
@@ -230,14 +230,14 @@
       <h2>二氧化碳传感器 · <span id="co2Sensor">—</span></h2>
       <div class="row">
         <div class="main"><b>自动校准 ASC</b><div class="ctl"><button class="switch" role="switch" aria-checked="false" id="asc" aria-label="自动校准"></button></div></div>
-        <p class="desc">开启后需连续通电 7 天、每天至少 1 小时接触室外空气，之后自动跟踪漂移。</p>
+        <p class="desc" id="ascDesc"></p>
       </div>
       <div class="row">
-        <div class="main"><b>手动校准 FRC</b><div class="ctl"><input type="number" id="frc" value="420" min="400" max="2000" step="1"><span class="unit-in">ppm</span><button class="btn" id="frcbtn">校准</button></div></div>
-        <p class="desc">以当前读数为此浓度校准，会覆盖自动校准学到的参数。先把设备放到室外或开窗通风 3 分钟以上，读数稳定后再点。室外约 420 ppm。</p>
+        <div class="main"><b>手动校准 FRC</b><div class="ctl"><input type="number" id="frc" required min="400" max="2000" step="1"><span class="unit-in">ppm</span><button class="btn" id="frcbtn">校准</button></div></div>
+        <p class="desc">先设置海拔，再在浓度已知且稳定的环境里连续测量至少 3 分钟。输入参考仪读数，校准会改变传感器的校准参数。</p>
       </div>
       <div class="row">
-        <div class="main"><b>海拔</b><div class="ctl"><input type="number" id="alt" value="0" min="0" max="5000" step="10"><span class="unit-in">m</span><button class="btn" id="altbtn">保存</button></div></div>
+        <div class="main"><b>海拔</b><div class="ctl"><input type="number" id="alt" required min="0" step="1"><span class="unit-in">m</span><button class="btn" id="altbtn">保存</button></div></div>
         <p class="desc">读数随气压变化，每 100 m 偏差约 1%。海平面附近填 0。</p>
       </div>
     </div>
@@ -445,10 +445,11 @@
     tile.style.setProperty('--band', state[1]);
     stateEl.textContent = state[0];
   }
+  const calibration = $('co2group').dataset;
   let latest = null;
   function render(r) {
     latest = r;
-    if (r.co2_sensor !== 'SCD30') $('co2group').classList.remove('scd30');
+    if (r.co2_sensor !== calibration.model) { delete calibration.model; $('frc').value = ''; }
     $('co2Sensor').textContent = r.co2_sensor ?? '未识别';
     $('tempRhSensor').textContent = r.temp_rh_sensor && r.temp_rh_sensor === r.co2_sensor ? r.co2_sensor + ' 内置' : r.temp_rh_sensor ?? '未识别';
     $('heater').hidden = r.temp_rh_sensor !== 'SHT4x';
@@ -482,7 +483,7 @@
   let lastOk = 0;
   async function poll() {
     try { const r = await getJSON('/api/readings'); lastOk = Date.now(); render(r); } catch (e) { return; } // 断线由 tick 显示
-    if (!$('tab-settings').hidden && latest.co2_sensor === 'SCD30' && !$('co2group').classList.contains('scd30')) loadSettings(true);
+    if (!$('tab-settings').hidden && latest.co2_sensor && !calibration.model) loadSettings(true);
   }
   function tick() {
     if (!lastOk) return;
@@ -637,9 +638,12 @@
   async function loadSettings(calibrationOnly = false) {
     let s;
     try { s = await getJSON('/api/settings'); } catch (e) { if (!calibrationOnly) toast('读取设置失败：' + e.message); return; }
-    const calibration = latest?.co2_sensor === 'SCD30' && s.scd30;
-    $('co2group').classList.toggle('scd30', !!calibration);
-    if (calibration) { $('asc').setAttribute('aria-checked', calibration.asc); $('alt').value = calibration.altitude_m; }
+    const c = s.scd30 ?? s.scd4x;
+    if (c && c.model === latest?.co2_sensor) {
+      calibration.model = c.model;
+      $('asc').setAttribute('aria-checked', c.asc); $('alt').max = s.scd30 ? 5000 : 3000; $('alt').value = c.altitude_m;
+      $('ascDesc').textContent = s.scd30 ? '开启后需连续通电 7 天、每天至少 1 小时接触室外空气。' : '默认每周需接触约 400 ppm 的新鲜空气至少 3 分钟，每次连续运行至少 4 小时。修改设置会重启测量。';
+    } else delete calibration.model;
     if (calibrationOnly) return;
     ['on', 'flip', 'invert'].forEach((k) => $(k).setAttribute('aria-checked', s.screen[k]));
     ['brightness', 'night_brightness'].forEach((k) => { $(k).value = s.screen[k]; $(k + 'v').textContent = s.screen[k] + '%'; });
@@ -655,11 +659,14 @@
   }));
   $('asc').addEventListener('click', async () => {
     const on = $('asc').getAttribute('aria-checked') !== 'true';
-    const s = await saveSettings({ asc: on }, on ? '自动校准已开启，7 天后生效' : '自动校准已关闭');
-    if (s && s.scd30) $('asc').setAttribute('aria-checked', s.scd30.asc);
+    const s = await saveSettings({ co2_sensor: calibration.model, asc: on }, on ? '自动校准已开启' : '自动校准已关闭');
+    const c = s && (s.scd30 ?? s.scd4x);
+    if (c && c.model === calibration.model) $('asc').setAttribute('aria-checked', c.asc);
   });
-  $('altbtn').addEventListener('click', () => saveSettings({ altitude_m: Number($('alt').value) }, '海拔已保存'));
-  // 屏幕：控件 id 就是接口字段名，开关点一下存，滑条松手存，时段改了存
+  $('altbtn').addEventListener('click', () => {
+    const alt = $('alt');
+    if (alt.reportValidity()) saveSettings({ co2_sensor: calibration.model, altitude_m: alt.valueAsNumber }, '海拔已保存');
+  });
   [['on', '屏幕已点亮', '屏幕已熄灭'], ['flip', '已旋转 180°', '已转回来'], ['invert', '已反转颜色', '已恢复颜色']].forEach(([k, onMsg, offMsg]) => {
     $(k).addEventListener('click', async () => {
       const on = $(k).getAttribute('aria-checked') !== 'true';
@@ -678,9 +685,9 @@
     if (s) { $('night_from').value = s.screen.night_from; $('night_to').value = s.screen.night_to; }
   }));
   $('frcbtn').addEventListener('click', async () => {
-    const ppm = Number($('frc').value);
-    if (!confirm('以当前读数为 ' + ppm + ' ppm 校准？这会覆盖自动校准学到的参数。')) return;
-    try { await request('/api/scd30/frc', { ppm }); toast('已校准'); } catch (e) { toast('校准失败：' + e.message); }
+    const co2_sensor = calibration.model, ppm = $('frc').valueAsNumber;
+    if (!$('frc').reportValidity() || !confirm('用 ' + ppm + ' ppm 作为参考值校准 ' + co2_sensor + '？这会改写校准参数。')) return;
+    try { await request('/api/co2/frc', { co2_sensor, ppm }); toast('已校准'); } catch (e) { toast('校准失败：' + e.message); }
   });
   $('heat').addEventListener('click', async () => {
     $('heat').disabled = true; $('heat').textContent = '加热中…';
@@ -783,8 +790,6 @@
     };
     xhr.send(f);
   });
-
-  // ---- 启动
   drawZones();
   poll(); loadStatus(); loadTrend(); loadExtremes(); loadSettings();
   setInterval(poll, 1000); setInterval(tick, 500); setInterval(loadStatus, 30000); setInterval(loadTrend, 60000); setInterval(loadExtremes, 300000);

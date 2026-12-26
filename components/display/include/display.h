@@ -18,5 +18,5 @@ typedef struct {
 // 需要 readings、history、wifi 都已启动；每秒刷新
 void display_start(void);
 display_settings_t display_get(void);
-// 存 NVS 并立即生效
-esp_err_t display_set(display_settings_t s);
+// 未指定亮屏开关时保留按键设置的最新状态。
+esp_err_t display_set(display_settings_t s, bool set_power);
