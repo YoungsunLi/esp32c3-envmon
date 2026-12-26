@@ -25,10 +25,12 @@ static const char *TAG = "wifi";
 
 #define BIT_STARTED BIT0
 #define BIT_GOT_IP BIT1
-#define BIT_DISCONNECTED BIT2
+#define BIT_OTHER_DISCONNECT BIT2
 #define BIT_REQUEST BIT3
 #define BIT_STOP BIT4
 #define BIT_STOPPED BIT5
+#define BIT_AUTH_FAILED BIT6
+#define DISCONNECT_BITS (BIT_AUTH_FAILED | BIT_OTHER_DISCONNECT)
 
 typedef struct {
     char ssid[33];
@@ -46,7 +48,7 @@ static SemaphoreHandle_t lock;
 static net_t nets[WIFI_MAX_SAVED];
 static size_t count;
 static int current = -1; // 连着的网络在 nets 里的下标
-static char target[33];  // 任务正在处理的网络（排队中或连接中），空表示空闲
+static char target[33];  // 正在连接的网络，重试结束前不能删
 static char request[33]; // 网页要求连的，任务取走后清空
 static bool ap_on;
 
@@ -98,7 +100,6 @@ static void touch(int idx)
 static void ask(const char *ssid)
 {
     strcpy(request, ssid);
-    strcpy(target, ssid);
     xEventGroupSetBits(events, BIT_REQUEST);
 }
 
@@ -113,7 +114,8 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     } else {
         wifi_event_sta_disconnected_t *e = data;
         ESP_LOGI(TAG, "disconnected from %.*s, reason %d", e->ssid_len, e->ssid, e->reason);
-        xEventGroupSetBits(events, BIT_DISCONNECTED);
+        bool auth_failed = e->reason == WIFI_REASON_AUTH_EXPIRE || e->reason == WIFI_REASON_AUTH_FAIL;
+        xEventGroupSetBits(events, auth_failed ? BIT_AUTH_FAILED : BIT_OTHER_DISCONNECT);
     }
 }
 
@@ -169,10 +171,43 @@ static void disconnect(void)
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "disconnect: %s", esp_err_to_name(err));
     }
-    wait_for(BIT_DISCONNECTED, pdTRUE, pdMS_TO_TICKS(2000));
+    wait_for(DISCONNECT_BITS, pdTRUE, pdMS_TO_TICKS(2000));
 }
 
-// 连一个已保存的网络，最多等 15 秒
+static bool connect_sta(wifi_config_t *cfg)
+{
+    TimeOut_t start;
+    TickType_t remaining = pdMS_TO_TICKS(15000);
+    for (int i = 0; i < 2; i++) {
+        xSemaphoreTake(scan_lock, portMAX_DELAY); // connect 会中止正在进行的网页扫描
+        if (i == 0) {
+            xEventGroupClearBits(events, BIT_GOT_IP | DISCONNECT_BITS);
+            ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, cfg));
+            vTaskSetTimeOutState(&start);
+        } else if (xTaskCheckForTimeOut(&start, &remaining) != pdFALSE) {
+            xSemaphoreGive(scan_lock);
+            return false;
+        } else {
+            // 不重设 STA 配置，让驱动沿用失败后的扫描策略。
+            ESP_LOGI(TAG, "retrying after authentication failure");
+        }
+        esp_err_t err = esp_wifi_connect();
+        xSemaphoreGive(scan_lock);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "connect: %s", esp_err_to_name(err));
+            return false;
+        }
+        EventBits_t bits = wait_for(BIT_GOT_IP | DISCONNECT_BITS, pdTRUE, remaining);
+        if (bits == 0) {
+            disconnect(); // 超时后须先终止驱动里的尝试，才能再次 connect
+        }
+        if (bits != BIT_AUTH_FAILED) {
+            return bits == BIT_GOT_IP;
+        }
+    }
+    return false;
+}
+
 static bool attempt(const char *ssid)
 {
     wifi_config_t cfg = {0};
@@ -194,43 +229,32 @@ static bool attempt(const char *ssid)
         disconnect();
         lost();
     }
-    xEventGroupClearBits(events, BIT_GOT_IP | BIT_DISCONNECTED);
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
-    bool ok = false;
-    esp_err_t err = esp_wifi_connect();
-    if (err == ESP_OK) {
-        EventBits_t bits = wait_for(BIT_GOT_IP | BIT_DISCONNECTED, pdTRUE, pdMS_TO_TICKS(15000));
-        ok = bits == BIT_GOT_IP;
-        if (bits == 0) { // 超时：收回驱动里还在进行的尝试，下一次 connect 才能干净开始
-            disconnect();
-        }
-    } else {
-        ESP_LOGW(TAG, "connect: %s", esp_err_to_name(err));
-    }
-    if (ok) {
-        xSemaphoreTake(lock, portMAX_DELAY);
-        current = find(ssid); // 尝试期间不能删 target，所以一定找得到；别的条目被删会让下标移动
-        touch(current);
-        xSemaphoreGive(lock);
-        ESP_LOGI(TAG, "connected to %s", ssid);
-    } else {
+    if (!connect_sta(&cfg)) {
         ESP_LOGW(TAG, "%s failed", ssid);
+        return false;
     }
-    return ok;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    current = find(ssid); // 尝试期间不能删 target，但删除其他条目会让下标移动
+    touch(current);
+    xSemaphoreGive(lock);
+    ESP_LOGI(TAG, "connected to %s", ssid);
+    return true;
 }
 
 // 扫描后按信号从强到弱试已保存的，扫不到的（隐藏网络）最后盲试
-static bool try_saved(void)
+static bool try_saved(const char *tried_ssid)
 {
     char saved[WIFI_MAX_SAVED][33];
+    size_t n = 0;
     xSemaphoreTake(lock, portMAX_DELAY);
-    size_t n = count;
-    for (size_t i = 0; i < n; i++) {
-        strcpy(saved[i], nets[i].ssid);
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(nets[i].ssid, tried_ssid) != 0) {
+            strcpy(saved[n++], nets[i].ssid);
+        }
     }
     xSemaphoreGive(lock);
-    if (n == 0) {
-        return false;
+    if (n < 2) {
+        return n == 1 && attempt(saved[0]); // 无需排序，esp_wifi_connect 自己会扫描
     }
     wifi_ap_t found[SCAN_MAX];
     int seen = wifi_scan(found, SCAN_MAX);
@@ -259,12 +283,13 @@ static bool connect_any(void)
     char want[33];
     xSemaphoreTake(lock, portMAX_DELAY);
     strcpy(want, request);
+    strcpy(target, want);
     request[0] = '\0';
-    xSemaphoreGive(lock);
     xEventGroupClearBits(events, BIT_REQUEST);
-    bool ok = (want[0] != '\0' && attempt(want)) || try_saved();
+    xSemaphoreGive(lock);
+    bool ok = (want[0] != '\0' && attempt(want)) || try_saved(want);
     xSemaphoreTake(lock, portMAX_DELAY);
-    strcpy(target, request); // 期间又来了新请求就接着算忙，页面不会误判成结束
+    target[0] = '\0';
     xSemaphoreGive(lock);
     return ok;
 }
@@ -279,12 +304,12 @@ static void task(void *arg)
             continue;
         }
         // 热点再留 10 秒，让配网页面拿到结果
-        if (ap_on && !wait_for(BIT_DISCONNECTED, pdFALSE, pdMS_TO_TICKS(10000))) {
+        if (ap_on && !wait_for(DISCONNECT_BITS, pdFALSE, pdMS_TO_TICKS(10000))) {
             set_ap(false);
         }
-        EventBits_t bits = wait_for(BIT_DISCONNECTED | BIT_REQUEST, pdFALSE, portMAX_DELAY);
-        if (bits & BIT_DISCONNECTED) {
-            xEventGroupClearBits(events, BIT_DISCONNECTED);
+        EventBits_t bits = wait_for(DISCONNECT_BITS | BIT_REQUEST, pdFALSE, portMAX_DELAY);
+        if (bits & DISCONNECT_BITS) {
+            xEventGroupClearBits(events, DISCONNECT_BITS);
             lost();
             ESP_LOGW(TAG, "connection lost, reconnecting");
         }
@@ -326,7 +351,7 @@ void wifi_start(void)
 void wifi_get_status(wifi_status_t *out)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    strcpy(out->target, target);
+    strcpy(out->target, request[0] ? request : target); // 网页会把其他网络视为指定网络失败后的回退
     out->ap = ap_on;
     out->current = -1;
     wifi_ap_record_t ap;
@@ -411,7 +436,8 @@ esp_err_t wifi_remove(const char *ssid)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
     int i = find(ssid);
-    esp_err_t err = i < 0 ? ESP_ERR_NOT_FOUND : (i == current || strcmp(target, ssid) == 0) ? ESP_ERR_INVALID_STATE : ESP_OK;
+    bool busy = i == current || strcmp(target, ssid) == 0 || strcmp(request, ssid) == 0;
+    esp_err_t err = i < 0 ? ESP_ERR_NOT_FOUND : busy ? ESP_ERR_INVALID_STATE : ESP_OK;
     if (err == ESP_OK) {
         memmove(&nets[i], &nets[i + 1], (--count - i) * sizeof nets[0]);
         if (i < current) {

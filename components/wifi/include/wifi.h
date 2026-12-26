@@ -1,4 +1,4 @@
-// 多组 Wi-Fi：凭据存 NVS 最多 WIFI_MAX_SAVED 个，开机和掉线时扫描附近、按信号从强到弱依次试；
+// Wi-Fi 凭据存 NVS，最多 WIFI_MAX_SAVED 个。开机和掉线时自动连接，有多个网络时按信号从强到弱依次试；
 // 一个都连不上就开热点 <设备名>-setup（开放网络，192.168.4.1），连上后关掉。主机名和 mDNS 名都是设备名。
 #pragma once
 
@@ -39,5 +39,5 @@ int wifi_scan(wifi_ap_t *out, size_t max);
 esp_err_t wifi_add(const char *ssid, const char *password);
 // 切换到已保存的网络，连不上会退回；不存在返回 ESP_ERR_NOT_FOUND
 esp_err_t wifi_connect(const char *ssid);
-// 正连着的不能删，返回 ESP_ERR_INVALID_STATE；不存在返回 ESP_ERR_NOT_FOUND
+// 已连接、正在连接或排队中的网络不能删，返回 ESP_ERR_INVALID_STATE；不存在返回 ESP_ERR_NOT_FOUND
 esp_err_t wifi_remove(const char *ssid);
