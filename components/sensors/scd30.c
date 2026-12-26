@@ -12,12 +12,6 @@
 #define SCD30_CMD_FORCED_RECALIBRATION 0x5204
 #define SCD30_CMD_ASC 0x5306
 
-static esp_err_t read_cmd(i2c_master_dev_handle_t dev, uint16_t cmd, uint16_t *words, size_t n)
-{
-    uint8_t buf[] = {cmd >> 8, cmd};
-    return sensirion_read(dev, buf, sizeof buf, 3000, words, n); // Sensirion 官方驱动在写命令和读结果之间留 3 ms
-}
-
 // SCD30 的测量值是大端 IEEE 754 float，拆成两个字返回
 static float words_to_float(const uint16_t w[2])
 {
@@ -47,7 +41,7 @@ esp_err_t scd30_read(i2c_master_dev_handle_t dev, float *co2_ppm, float *temp_c,
 {
     // 只在有新数据时读，否则拿到的是上一次的值
     uint16_t ready;
-    esp_err_t err = read_cmd(dev, SCD30_CMD_GET_DATA_READY, &ready, 1);
+    esp_err_t err = scd_read_cmd(dev, SCD30_CMD_GET_DATA_READY, &ready, 1);
     if (err != ESP_OK) {
         return err;
     }
@@ -55,7 +49,7 @@ esp_err_t scd30_read(i2c_master_dev_handle_t dev, float *co2_ppm, float *temp_c,
         return ESP_ERR_NOT_FINISHED;
     }
     uint16_t w[6];
-    err = read_cmd(dev, SCD30_CMD_READ_MEASUREMENT, w, 6);
+    err = scd_read_cmd(dev, SCD30_CMD_READ_MEASUREMENT, w, 6);
     if (err != ESP_OK) {
         return err;
     }
@@ -68,7 +62,7 @@ esp_err_t scd30_read(i2c_master_dev_handle_t dev, float *co2_ppm, float *temp_c,
 esp_err_t scd30_get_asc(i2c_master_dev_handle_t dev, bool *on)
 {
     uint16_t v;
-    esp_err_t err = read_cmd(dev, SCD30_CMD_ASC, &v, 1);
+    esp_err_t err = scd_read_cmd(dev, SCD30_CMD_ASC, &v, 1);
     if (err == ESP_OK) {
         *on = v != 0;
     }
@@ -82,7 +76,7 @@ esp_err_t scd30_set_asc(i2c_master_dev_handle_t dev, bool on)
 
 esp_err_t scd30_get_altitude(i2c_master_dev_handle_t dev, uint16_t *meters)
 {
-    return read_cmd(dev, SCD30_CMD_ALTITUDE, meters, 1);
+    return scd_read_cmd(dev, SCD30_CMD_ALTITUDE, meters, 1);
 }
 
 esp_err_t scd30_set_altitude(i2c_master_dev_handle_t dev, uint16_t meters)

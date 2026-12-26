@@ -102,7 +102,7 @@
   .row .main b { font-weight: 600; white-space: nowrap; }
   .row .desc { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
   .row .ctl, .net .ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .group.disabled .row { opacity: 0.45; pointer-events: none; }
+  #co2group:not(.scd30) .row { display: none; }
   input[type="number"], input[type="text"], input[type="password"] { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; }
   input[type="number"] { font-family: var(--num); width: 76px; font-variant-numeric: tabular-nums; }
   input[type="text"], input[type="password"] { flex: 1; min-width: 0; max-width: 220px; }
@@ -226,8 +226,8 @@
 
   <section id="tab-settings" hidden>
     <p class="note">设置断电不丢：传感器校准项存在传感器里，舒适区存在设备里；页面打开时读回当前值。</p>
-    <div class="group" id="scd30group">
-      <h2>二氧化碳校准 · SCD30</h2>
+    <div class="group" id="co2group">
+      <h2>二氧化碳传感器 · <span id="co2Sensor">—</span></h2>
       <div class="row">
         <div class="main"><b>自动校准 ASC</b><div class="ctl"><button class="switch" role="switch" aria-checked="false" id="asc" aria-label="自动校准"></button></div></div>
         <p class="desc">开启后需连续通电 7 天、每天至少 1 小时接触室外空气，之后自动跟踪漂移。</p>
@@ -448,6 +448,8 @@
   let latest = null;
   function render(r) {
     latest = r;
+    if (r.co2_sensor !== 'SCD30') $('co2group').classList.remove('scd30');
+    $('co2Sensor').textContent = r.co2_sensor ?? '未识别';
     $('tempRhSensor').textContent = r.temp_rh_sensor ?? '未识别';
     $('heater').hidden = r.temp_rh_sensor !== 'SHT4x';
     const co2 = r.co2_ppm, tile = $('co2tile');
@@ -455,7 +457,7 @@
     setNum($('co2'), co2, 0);
     if (co2 == null) {
       tile.style.setProperty('--band', C.muted);
-      $('co2state').textContent = '未接传感器'; $('co2mark').style.left = '0';
+      $('co2state').textContent = r.co2_sensor ? '等待读数' : '未接传感器'; $('co2mark').style.left = '0';
     } else {
       show(tile, $('co2state'), co2State(co2));
       $('co2mark').style.left = pct(co2, 400, 2000);
@@ -479,7 +481,8 @@
   // ---- 读数：每秒轮询
   let lastOk = 0;
   async function poll() {
-    try { const r = await getJSON('/api/readings'); lastOk = Date.now(); render(r); } catch (e) { /* 断线由 tick 显示 */ }
+    try { const r = await getJSON('/api/readings'); lastOk = Date.now(); render(r); } catch (e) { return; } // 断线由 tick 显示
+    if (!$('tab-settings').hidden && latest.co2_sensor === 'SCD30' && !$('co2group').classList.contains('scd30')) loadSettings(true);
   }
   function tick() {
     if (!lastOk) return;
@@ -631,11 +634,13 @@
     drawZones();
     if (latest) render(latest);
   }
-  async function loadSettings() {
+  async function loadSettings(calibrationOnly = false) {
     let s;
-    try { s = await getJSON('/api/settings'); } catch (e) { toast('读取设置失败：' + e.message); return; }
-    $('scd30group').classList.toggle('disabled', s.scd30 == null);
-    if (s.scd30) { $('asc').setAttribute('aria-checked', s.scd30.asc); $('alt').value = s.scd30.altitude_m; }
+    try { s = await getJSON('/api/settings'); } catch (e) { if (!calibrationOnly) toast('读取设置失败：' + e.message); return; }
+    const calibration = latest?.co2_sensor === 'SCD30' && s.scd30;
+    $('co2group').classList.toggle('scd30', !!calibration);
+    if (calibration) { $('asc').setAttribute('aria-checked', calibration.asc); $('alt').value = calibration.altitude_m; }
+    if (calibrationOnly) return;
     ['on', 'flip', 'invert'].forEach((k) => $(k).setAttribute('aria-checked', s.screen[k]));
     ['brightness', 'night_brightness'].forEach((k) => { $(k).value = s.screen[k]; $(k + 'v').textContent = s.screen[k] + '%'; });
     ['night_from', 'night_to'].forEach((k) => { $(k).value = s.screen[k]; });

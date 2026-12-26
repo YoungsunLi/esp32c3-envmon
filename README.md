@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-4CAF50)](LICENSE)
 [![最新固件](https://img.shields.io/github/v/release/YoungsunLi/esp32c3-envmon?label=固件)](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)
 
-ESP32-C3 环境监测仪，用 SCD30 测 CO₂ 浓度，用 SHT4x、SHT3x 或 HDC1080 测温湿度。读数显示在 ST7789 屏幕上，同时通过蓝牙按 BTHome v2 格式广播。内置网页可查看历史趋势、校准传感器、配网和升级固件，无需云服务。
+ESP32-C3 环境监测仪，用 SCD30、SCD40 或 SCD41 测 CO₂ 浓度，用 SHT4x、SHT3x 或 HDC1080 测温湿度。读数显示在 ST7789 屏幕上，同时通过蓝牙按 BTHome v2 格式广播。内置网页可查看历史趋势、校准传感器、配网和升级固件，无需云服务。
 
 ![面包板上的环境监测仪正在显示 CO₂ 浓度和温湿度，从左到右为 SHT41、SCD30、ST7789 和 ESP32-C3 开发板](docs/breadboard.jpg)
 
@@ -17,7 +17,7 @@ ESP32-C3 环境监测仪，用 SCD30 测 CO₂ 浓度，用 SHT4x、SHT3x 或 HD
 | 部件 | 接线 | 注意事项 |
 |---|---|---|
 | 温湿度传感器 | `SCL`、`SDA` | SHT4x（`0x44`、`0x45`、`0x46`）、SHT3x-DIS（`0x44`、`0x45`）或 HDC1080（`0x40`） |
-| SCD30 | 共用 `SCL`、`SDA` | I²C 地址 `0x61`，SEL 悬空或接地 |
+| CO₂ 传感器（三选一） | 共用 `SCL`、`SDA` | SCD30（`0x61`，SEL 悬空或接地）、SCD40 或 SCD41（均为 `0x62`） |
 | 240×280 ST7789 SPI 屏（图中为 1.69 英寸圆角 IPS 屏） | SCL → `LCD_SCLK`，SDA → `LCD_MOSI`，RES → `LCD_RST`，CS、DC、BLK 对应同名 `LCD_` 信号 | **不要把 SCL、SDA 接到传感器总线** |
 | 按键（默认复用 BOOT 键） | `BUTTON`，按下接地 | 使用内部上拉；复位时拉低 GPIO9 可进入下载模式 |
 
@@ -52,7 +52,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 温湿度传感器自动识别，每次只用一个。多只同接时地址不能冲突；按 `0x44`、`0x45`、`0x46`、`0x40` 的顺序识别，读失败后才重新选择。网页「设置」页显示当前型号。
 
-两类传感器都支持热插拔。没有有效读数时串口显示 `nan`，接入后等首个有效样本即可恢复。SCD30 的默认测量间隔为 2 秒。启动时若看到 NimBLE 的 `Failed to persist local IRK`，纯广播不需要保存密钥，可以忽略。
+两类传感器都支持热插拔。没有有效读数时串口显示 `nan`，接入后等首个有效样本即可恢复。SCD30 默认每 2 秒测量一次，SCD40 和 SCD41 每 5 秒一次。网页校准和海拔补偿仅支持 SCD30。启动时若看到 NimBLE 的 `Failed to persist local IRK`，纯广播不需要保存密钥，可以忽略。
 
 ### 首次配网
 
@@ -82,10 +82,10 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 ### 读数与时间
 
-`GET /api/readings` 返回最新读数和温湿度传感器型号（`SHT4x`、`SHT3x` 或 `HDC1080`），缺失值为 `null`：
+`GET /api/readings` 返回最新读数和传感器型号，缺失值为 `null`：
 
 ```json
-{"temp_c":27.84,"rh":60.8,"co2_ppm":1220,"temp_rh_sensor":"SHT4x"}
+{"temp_c":27.84,"rh":60.8,"co2_ppm":1220,"temp_rh_sensor":"SHT4x","co2_sensor":"SCD41"}
 ```
 
 `GET /api/history?range=1h|1d|3d|7d|30d|all` 将查询时段均分成最多 300 个桶，返回每桶的平均值，空桶为 `null`。`t0` 是起始 Unix 时间，`step` 是每桶的秒数。以下省略了部分样本：

@@ -115,10 +115,10 @@ static esp_err_t sensor_error(httpd_req_t *req, esp_err_t err)
 static esp_err_t on_readings(httpd_req_t *req)
 {
     readings_t r = readings_get();
-    char t[16], h[16], c[16], sensor[16], body[128];
-    snprintf(body, sizeof body, "{\"temp_c\":%s,\"rh\":%s,\"co2_ppm\":%s,\"temp_rh_sensor\":%s}",
+    char t[16], h[16], c[16], temp_rh[16], co2[16], body[160];
+    snprintf(body, sizeof body, "{\"temp_c\":%s,\"rh\":%s,\"co2_ppm\":%s,\"temp_rh_sensor\":%s,\"co2_sensor\":%s}",
              number(t, r.temp_c, 2), number(h, r.rh, 1), number(c, r.co2_ppm, 0),
-             name_or_null(sensor, r.temp_rh_sensor));
+             name_or_null(temp_rh, r.temp_rh_sensor), name_or_null(co2, r.co2_sensor));
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
