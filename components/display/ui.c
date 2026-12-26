@@ -206,12 +206,11 @@ static void on_anim(void *var, int32_t v)
     card_draw(c);
 }
 
-// 目标变了就从当前显示值缓动过去，动画 2 秒：温湿度每秒、二氧化碳每 2 秒来一次新值，数字一直在缓缓跟，不停顿。
-// 颜色和状态词直接换。value 为 NAN 是缺值
 static void card_set(card_t *c, float value, const char *word, uint32_t color)
 {
     bool has = !isnan(value);
-    if (has ? value == c->target : isnan(c->target)) {
+    // 传感器刚接入、还没出首帧时，数值仍为 NAN，但状态词已变。
+    if (has ? value == c->target : isnan(c->target) && strcmp(lv_label_get_text(c->state), word) == 0) {
         return; // 目标没变，正在跑的动画接着跑
     }
     c->target = value;
@@ -306,7 +305,8 @@ static void page1_update(void)
     readings_t r = readings_get();
     bool has = !isnan(r.co2_ppm);
     int b = has ? (r.co2_ppm < 800 ? 0 : r.co2_ppm < 1000 ? 1 : r.co2_ppm < 1500 ? 2 : 3) : 0;
-    card_set(&co2, r.co2_ppm, has ? CO2_WORDS[b] : "未接传感器", CO2_COLORS[b]);
+    const char *pending = r.co2_sensor ? r.co2_sensor : "未接传感器";
+    card_set(&co2, r.co2_ppm, has ? CO2_WORDS[b] : pending, CO2_COLORS[b]);
     has = !isnan(r.temp_c);
     b = has ? band5(r.temp_c, z.t_lo, z.t_hi, 2) : 0;
     card_set(&temp, r.temp_c, has ? TEMP_WORDS[b] : "—", TEMP_COLORS[b]);

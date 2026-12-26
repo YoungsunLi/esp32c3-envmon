@@ -30,6 +30,13 @@ esp_err_t sensirion_write_word(i2c_master_dev_handle_t dev, uint16_t cmd, uint16
     return sensirion_write(dev, frame, sizeof frame);
 }
 
+esp_err_t scd_read_cmd(i2c_master_dev_handle_t dev, uint16_t cmd, uint16_t *words, size_t n)
+{
+    uint8_t buf[] = {cmd >> 8, cmd};
+    // SCD30 的官方驱动留 3 ms，SCD4x 的读数和状态命令只需 1 ms。
+    return sensirion_read(dev, buf, sizeof buf, 3000, words, n);
+}
+
 esp_err_t sensirion_read(i2c_master_dev_handle_t dev, const uint8_t *cmd, size_t cmd_len, uint32_t delay_us,
                          uint16_t *words, size_t n)
 {

@@ -11,6 +11,8 @@ esp_err_t sensirion_write(i2c_master_dev_handle_t dev, const uint8_t *cmd, size_
 // 16 位命令加一个带 CRC 的 16 位参数
 esp_err_t sensirion_write_word(i2c_master_dev_handle_t dev, uint16_t cmd, uint16_t arg);
 
+esp_err_t scd_read_cmd(i2c_master_dev_handle_t dev, uint16_t cmd, uint16_t *words, size_t n);
+
 // 发送命令，等 delay_us 后读 n 个字；CRC 不符返回 ESP_ERR_INVALID_CRC，其余错误来自 I2C 驱动
 esp_err_t sensirion_read(i2c_master_dev_handle_t dev, const uint8_t *cmd, size_t cmd_len, uint32_t delay_us,
                          uint16_t *words, size_t n);
