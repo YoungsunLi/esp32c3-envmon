@@ -4,7 +4,7 @@
 
 #include "freertos/FreeRTOS.h"
 
-static readings_t latest = {NAN, NAN, NAN};
+static readings_t latest = {.temp_c = NAN, .rh = NAN, .co2_ppm = NAN};
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 
 void readings_set(const readings_t *r)

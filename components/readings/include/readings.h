@@ -5,6 +5,7 @@ typedef struct {
     float temp_c;   // 没有有效值时为 NAN，下同
     float rh;
     float co2_ppm;
+    const char *temp_rh_sensor; // 静态名称，未识别时为 NULL
 } readings_t;
 
 void readings_set(const readings_t *r);

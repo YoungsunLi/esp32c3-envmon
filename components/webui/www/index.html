@@ -242,8 +242,8 @@
       </div>
     </div>
     <div class="group">
-      <h2>湿度传感器 · SHT41</h2>
-      <div class="row">
+      <h2>温湿度传感器 · <span id="tempRhSensor">—</span></h2>
+      <div class="row" id="heater" hidden>
         <div class="main"><b>除湿加热</b><div class="ctl"><button class="btn" id="heat">加热 1 秒</button></div></div>
         <p class="desc">结露或长期高湿后用，加热 1 秒恢复湿度精度；之后一分钟传感器还热着，温湿度不显示。</p>
       </div>
@@ -448,6 +448,8 @@
   let latest = null;
   function render(r) {
     latest = r;
+    $('tempRhSensor').textContent = r.temp_rh_sensor ?? '未识别';
+    $('heater').hidden = r.temp_rh_sensor !== 'SHT4x';
     const co2 = r.co2_ppm, tile = $('co2tile');
     tile.classList.toggle('nodata', co2 == null);
     setNum($('co2'), co2, 0);

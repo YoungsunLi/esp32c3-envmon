@@ -40,6 +40,16 @@ static const char *number(char out[16], float v, int decimals)
     return out;
 }
 
+// 仅用于固件内置的短名称，不转义外部输入。
+static const char *name_or_null(char out[16], const char *name)
+{
+    if (name == NULL) {
+        return "null";
+    }
+    snprintf(out, 16, "\"%s\"", name);
+    return out;
+}
+
 // SSID 来自外部，引号和反斜杠要转义，控制字符丢弃
 static void json_string(char *out, size_t cap, const char *s)
 {
@@ -105,9 +115,10 @@ static esp_err_t sensor_error(httpd_req_t *req, esp_err_t err)
 static esp_err_t on_readings(httpd_req_t *req)
 {
     readings_t r = readings_get();
-    char t[16], h[16], c[16], body[96];
-    snprintf(body, sizeof body, "{\"temp_c\":%s,\"rh\":%s,\"co2_ppm\":%s}", number(t, r.temp_c, 2),
-             number(h, r.rh, 1), number(c, r.co2_ppm, 0));
+    char t[16], h[16], c[16], sensor[16], body[128];
+    snprintf(body, sizeof body, "{\"temp_c\":%s,\"rh\":%s,\"co2_ppm\":%s,\"temp_rh_sensor\":%s}",
+             number(t, r.temp_c, 2), number(h, r.rh, 1), number(c, r.co2_ppm, 0),
+             name_or_null(sensor, r.temp_rh_sensor));
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -177,18 +188,13 @@ static esp_err_t on_status(httpd_req_t *req)
         json_string(ssid, sizeof ssid, w.saved[w.current].ssid);
         snprintf(net, sizeof net, "\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d", ssid, w.ip, w.rssi);
     }
-    const char *src = devtime_source();
-    char src_json[16] = "null";
-    if (src != NULL) {
-        snprintf(src_json, sizeof src_json, "\"%s\"", src);
-    }
-    char body[512];
+    char src[16], body[512];
     snprintf(body, sizeof body,
              "{\"name\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\",\"partition\":\"%s\",\"uptime_s\":%lld,\"free_heap\":%lu,"
              "\"history_days\":%d,\"history_max_days\":%d,\"time\":%lld,\"time_source\":%s,%s,\"ap\":%s}",
              CONFIG_ENVMON_DEVICE_NAME, app->version, app->date, app->time, esp_ota_get_running_partition()->label,
              (long long)(esp_timer_get_time() / 1000000), (unsigned long)esp_get_free_heap_size(), history_days(),
-             HISTORY_DAYS, (long long)time(NULL), src_json, net, w.ap ? "true" : "false");
+             HISTORY_DAYS, (long long)time(NULL), name_or_null(src, devtime_source()), net, w.ap ? "true" : "false");
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -353,7 +359,7 @@ static esp_err_t on_heat(httpd_req_t *req)
     esp_err_t err = sensors_sht4x_heat();
     if (err == ESP_ERR_NOT_ALLOWED) {
         err = httpd_resp_set_status(req, "409 Conflict");
-        return err == ESP_OK ? httpd_resp_sendstr(req, "请等温度读数恢复且低于 65 °C 后再试") : err;
+        return err == ESP_OK ? httpd_resp_sendstr(req, "仅支持 SHT4x，请等温度读数恢复且低于 65 °C 后再试") : err;
     }
     return err == ESP_OK ? httpd_resp_sendstr(req, "ok") : sensor_error(req, err);
 }
