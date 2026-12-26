@@ -85,7 +85,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 **蓝牙**：设备名默认为 `envmon`，每秒发送一次不可连接的 [BTHome v2](https://bthome.io/format/) 明文广播，缺失的读数不发送。可使用 Home Assistant 的 BTHome 集成接收。
 
-**Wi-Fi**：设备在 NVS 中保存最多 5 个网络。开机或掉线后，先按信号强度依次尝试能搜到的网络，再尝试未搜到的网络。全部失败则开启热点，每 30 秒重试，联网 10 秒后关闭热点。网页指定的网络优先尝试，失败后恢复自动选择。
+**Wi-Fi**：设备在 NVS 中保存最多 5 个网络。开机或掉线后，只有一个网络时直接连接；有多个时先按信号从强到弱尝试能搜到的网络，再尝试未搜到的网络。网页指定的网络优先尝试，失败后再试其余网络。认证超时或失败（原因码 2、202）时立即重试一次，两次共用该网络的 15 秒等待时间。全部失败则开启热点，每 30 秒重试，联网 10 秒后关闭热点。
 
 **升级**：在设备网页的「固件」页上传 [ota.bin](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest/download/ota.bin) 或自行构建的 `build/esp32c3-envmon.bin`，不要上传 `factory.bin`。新固件连上 Wi-Fi 并取得 IP 后才确认有效，否则下次复位会回滚。
 
@@ -141,7 +141,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 `POST /api/wifi` 请求体如 `{"ssid":"Lab","password":""}`，保存并立即尝试连接，同名覆盖密码。密码为空表示开放网络，否则为 8–63 字节。
 
-`POST /api/wifi/connect` 和 `POST /api/wifi/delete` 请求体如 `{"ssid":"Lab"}`。不能删除已连接或正在连接的网络。连接操作是异步的，轮询 `GET /api/wifi`，待 `target` 为空后检查 `connected`。
+`POST /api/wifi/connect` 和 `POST /api/wifi/delete` 请求体如 `{"ssid":"Lab"}`。不能删除已连接、正在连接或排队等待连接的网络。连接操作是异步的，轮询 `GET /api/wifi`，待 `target` 为空后检查 `connected`。
 
 `POST /api/wifi/scan` 扫描附近网络，约 5 秒，按信号从强到弱排列，同名只留最强的，不含隐藏网络。正在连接时返回 503：
 
