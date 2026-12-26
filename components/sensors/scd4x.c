@@ -46,7 +46,7 @@ esp_err_t scd4x_start(const char **model)
     return err;
 }
 
-esp_err_t scd4x_read(float *co2_ppm)
+esp_err_t scd4x_read(float *co2_ppm, float *temp_c, float *rh)
 {
     uint16_t ready;
     esp_err_t err = scd_read_cmd(dev, SCD4X_GET_DATA_READY, &ready, 1);
@@ -67,6 +67,7 @@ esp_err_t scd4x_read(float *co2_ppm)
         return ESP_ERR_INVALID_STATE;
     }
     *co2_ppm = words[0];
+    sensirion_temp_rh(words + 1, temp_c, rh);
     last_sample_us = esp_timer_get_time();
     return ESP_OK;
 }

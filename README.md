@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-4CAF50)](LICENSE)
 [![最新固件](https://img.shields.io/github/v/release/YoungsunLi/esp32c3-envmon?label=固件)](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)
 
-ESP32-C3 环境监测仪，用 SCD30、SCD40 或 SCD41 测 CO₂ 浓度，用 SHT4x、SHT3x 或 HDC1080 测温湿度。读数显示在 ST7789 屏幕上，同时通过蓝牙按 BTHome v2 格式广播。内置网页可查看历史趋势、校准传感器、配网和升级固件，无需云服务。
+ESP32-C3 环境监测仪，用 SCD30、SCD40 或 SCD41 测 CO₂ 浓度，用其内置传感器或独立的 SHT4x、SHT3x、HDC1080 测温湿度。读数显示在 ST7789 屏幕上，同时通过蓝牙按 BTHome v2 格式广播。内置网页可查看历史趋势、校准传感器、配网和升级固件，无需云服务。
 
 ![面包板上的环境监测仪正在显示 CO₂ 浓度和温湿度，从左到右为 SHT41、SCD30、ST7789 和 ESP32-C3 开发板](docs/breadboard.jpg)
 
@@ -50,7 +50,9 @@ idf.py -p COM5 flash monitor
 I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 ```
 
-温湿度传感器自动识别，每次只用一个。多只同接时地址不能冲突；按 `0x44`、`0x45`、`0x46`、`0x40` 的顺序识别，读失败后才重新选择。网页「设置」页显示当前型号。
+可只接独立温湿度传感器，或只接 CO₂ 模块。两者都接时优先用独立传感器；未检测到时用 CO₂ 模块的内置温湿度，读数可能受模块自热影响。网页「设置」页显示当前来源。
+
+多个独立温湿度传感器同接时地址不能冲突；按 `0x44`、`0x45`、`0x46`、`0x40` 的顺序识别，只用第一个，读失败后才重新选择。
 
 两类传感器都支持热插拔。没有有效读数时串口显示 `nan`，接入后等首个有效样本即可恢复。SCD30 默认每 2 秒测量一次，SCD40 和 SCD41 每 5 秒一次。网页校准和海拔补偿仅支持 SCD30。启动时若看到 NimBLE 的 `Failed to persist local IRK`，纯广播不需要保存密钥，可以忽略。
 
@@ -82,7 +84,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 ### 读数与时间
 
-`GET /api/readings` 返回最新读数和传感器型号，缺失值为 `null`：
+`GET /api/readings` 返回最新读数和传感器型号，缺失值为 `null`。`temp_rh_sensor` 与 `co2_sensor` 为同一型号时，温湿度来自 CO₂ 模块：
 
 ```json
 {"temp_c":27.84,"rh":60.8,"co2_ppm":1220,"temp_rh_sensor":"SHT4x","co2_sensor":"SCD41"}

@@ -39,9 +39,10 @@ static esp_err_t sht_measure(model_t model, readings_t *r)
     if (err != ESP_OK) {
         return err;
     }
-    r->temp_c = -45.0f + 175.0f * raw[0] / 65535.0f;
-    float rh = raw[1] / 65535.0f;
-    r->rh = model == SHT4X ? fminf(100, fmaxf(0, -6 + 125 * rh)) : 100 * rh;
+    sensirion_temp_rh(raw, &r->temp_c, &r->rh);
+    if (model == SHT4X) {
+        r->rh = fminf(100, fmaxf(0, -6 + 1.25f * r->rh));
+    }
     return ESP_OK;
 }
 
@@ -148,15 +149,17 @@ static esp_err_t detect(readings_t *r)
 void temp_rh_sample(readings_t *r)
 {
     if (esp_timer_get_time() < settle_until_us) {
-        return;
-    }
-    esp_err_t err = active == NONE ? detect(r) : measure(active, r);
-    if (err != ESP_OK) {
-        if (err != ESP_ERR_NOT_FOUND) {
-            ESP_LOGW(TAG, "read failed: %s", esp_err_to_name(err));
-        }
-        active = NONE;
         r->temp_c = r->rh = NAN;
+    } else {
+        esp_err_t err = active == NONE ? detect(r) : measure(active, r);
+        if (err == ESP_ERR_NOT_FOUND) {
+            return; // 仅确认没有独立传感器时才保留 CO₂ 模块的温湿度。
+        }
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "read failed: %s", esp_err_to_name(err));
+            active = NONE;
+            r->temp_c = r->rh = NAN;
+        }
     }
     r->temp_rh_sensor = names[active];
 }

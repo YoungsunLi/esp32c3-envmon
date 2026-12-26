@@ -450,7 +450,7 @@
     latest = r;
     if (r.co2_sensor !== 'SCD30') $('co2group').classList.remove('scd30');
     $('co2Sensor').textContent = r.co2_sensor ?? '未识别';
-    $('tempRhSensor').textContent = r.temp_rh_sensor ?? '未识别';
+    $('tempRhSensor').textContent = r.temp_rh_sensor && r.temp_rh_sensor === r.co2_sensor ? r.co2_sensor + ' 内置' : r.temp_rh_sensor ?? '未识别';
     $('heater').hidden = r.temp_rh_sensor !== 'SHT4x';
     const co2 = r.co2_ppm, tile = $('co2tile');
     tile.classList.toggle('nodata', co2 == null);

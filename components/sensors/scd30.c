@@ -1,5 +1,6 @@
 #include "scd30.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "sensirion.h"
@@ -54,8 +55,9 @@ esp_err_t scd30_read(i2c_master_dev_handle_t dev, float *co2_ppm, float *temp_c,
         return err;
     }
     *co2_ppm = words_to_float(&w[0]);
-    *temp_c = words_to_float(&w[2]);
-    *rh = words_to_float(&w[4]);
+    float t = words_to_float(&w[2]), h = words_to_float(&w[4]);
+    *temp_c = t >= -40 && t <= 70 ? t : NAN;
+    *rh = h >= 0 && h <= 100 ? h : NAN;
     return ESP_OK;
 }
 
