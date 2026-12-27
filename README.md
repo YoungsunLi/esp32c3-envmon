@@ -167,7 +167,12 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 
 ### 模拟器回归测试
 
-用未预设 Wi-Fi 的默认配置构建，在仓库根目录执行 `idf.py build merge-bin -o factory.bin`。
+在仓库根目录用未预设 Wi-Fi 的默认配置构建。首次测试还需获取 `esp-emu` 发行包未附带的 Python 总线模块：
+
+```sh
+idf.py build merge-bin -o factory.bin
+git clone --depth 1 --branch v1.6.0 https://github.com/espressif/esp-emulator.git tests/esp-emulator
+```
 
 **Linux（x86_64、ARM64）、macOS（Apple Silicon）和 Windows（WSL）**：将对应平台的 [esp-emu v1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0) 放入 `PATH`，用 Python 3.10+ 执行 `python3 -I tests/firmware.py`。Windows 可在 PowerShell 中构建，再从 WSL 的同一仓库目录运行测试。
 
@@ -179,11 +184,11 @@ docker run --rm --network none -v "$PWD:/project:ro" -w /project \
   python:3.12-slim python3 -I tests/firmware.py
 ```
 
-测试通过回环端口访问模拟器，核对虚拟 SHT4x 读数、CO₂ 缺测和配网后关闭热点。OTA 测试把同一固件上传到另一分区，验证取得 IP 前复位会回滚、取得 IP 后复位保留新分区，不写入开发板。
+测试通过回环端口访问模拟器，不写入开发板。虚拟 I²C 总线用固定样本核对 15 种组合的识别、读数和温湿度来源，另测热插拔、CRC 错误恢复、SCD30 校准指令和 SCD40/41 提前校准返回 409。网络测试核对配网后关闭热点。OTA 测试把同一固件上传到另一分区，验证取得 IP 前复位会回滚、取得 IP 后复位保留新分区。
 
 ### 修改引脚
 
-[board.yaml](board.yaml) 的 `signals` 与[引脚头文件](components/board/include/board_pins.h)一一对应：信号名加 `ENVMON_` 前缀，`ioN` 对应 `GPIO_NUM_N`。改接线时两者一起提交。引脚取舍见 [ESP32-C3 GPIO 速查](https://lsun.net/posts/esp32-c3-gpio/)。
+[board.yaml](board.yaml) 的 `signals` 与[引脚头文件](components/board/include/board_pins.h)一一对应：信号名加 `ENVMON_` 前缀，`ioN` 对应 `GPIO_NUM_N`。改接线时两者一起提交；修改 I²C 引脚时，同步调整 `tests/firmware.py` 中 `SensorBus.claims` 的接线。引脚取舍见 [ESP32-C3 GPIO 速查](https://lsun.net/posts/esp32-c3-gpio/)。
 
 使用 `pinplan` 时，在仓库根目录校验并生成头文件：
 

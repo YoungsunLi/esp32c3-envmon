@@ -2,4 +2,5 @@ build/
 sdkconfig
 sdkconfig.old
 managed_components/
+/tests/esp-emulator/
 .idea/
