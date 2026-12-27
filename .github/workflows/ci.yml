@@ -33,7 +33,7 @@ jobs:
           sparse-checkout: tools/cosim_tcp
           persist-credentials: false
       - name: 在 ESP32-C3 模拟器中测试固件
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: |
           archive=$(mktemp -d)/esp-emu.tar.gz
           bin=$(mktemp -d)

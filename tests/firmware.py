@@ -13,6 +13,8 @@ sys.path.append(str(Path(__file__).parent / "esp-emulator/tools"))
 from cosim_tcp import Device, Session, i2c_claim
 
 WIFI = {"ssid": "envmon-test", "password": "emulator-only"}
+DAY = 86400
+MIDNIGHT = 20_000 * DAY
 
 # Sensirion 帧预置每个字的 CRC，避免和驱动共用换算或校验逻辑。
 SHT4X = {"fd": "666693 8000a2"}
@@ -69,7 +71,7 @@ class FirmwareTest(unittest.TestCase):
         net = f"user,net=10.0.2.0/24,restrict=on,hostfwd=tcp:127.0.0.1:{self.port}-:80"
         self.emu = subprocess.Popen([
             "esp-emu", "--chip", "esp32c3", "--firmware", "build/factory.bin",
-            "--elf", "build/esp32c3-envmon.elf", "--timeout", "60s",
+            "--elf", "build/esp32c3-envmon.elf", "--timeout", "120s",
             "--control-tcp", f"127.0.0.1:{self.control_port}", "--cosim-tcp", f"127.0.0.1:{self.bus_port}",
             "--net", net, "--wifi-fw-ap-password", "", "--wifi-auth", "wpa2-psk",
             "--wifi-ssid", WIFI["ssid"], "--wifi-password", WIFI["password"],
@@ -112,6 +114,9 @@ class FirmwareTest(unittest.TestCase):
         # 两个分区运行同一镜像，只有分区名能区分确认与回滚。
         self.api("ota", Path("build/esp32c3-envmon.bin").read_bytes())
         self.wait_for("status", partition="ota_1", **expected)
+        self.reset()
+
+    def reset(self):
         with socket.create_connection(("127.0.0.1", self.control_port), timeout=5) as control:
             control.sendall(b"reset\n")
             with control.makefile("rb") as reply:
@@ -168,6 +173,45 @@ class FirmwareTest(unittest.TestCase):
                 self.api("co2/frc", body, status=200 if co2 == "SCD30" else 409)
                 self.check_readings(bus)
             self.assertIn(SCD30_FRC_420, bus.writes)
+
+    def record_before_midnight(self, bus):
+        # 历史文件按 UTC 日切分；在分钟结束前校时，保留几秒供采样任务累加。
+        self.check_readings(bus, "SCD30")
+        self.api("time", str(MIDNIGHT - 4))
+        self.wait_for("status", history_days=1)
+
+    def test_history_across_midnight_and_reset(self):
+        with self.sensor_bus() as bus:
+            self.record_before_midnight(bus)
+            self.reset()
+            self.wait_for("status", history_days=1, time_source=None)
+            self.check_readings(bus, temp_rh="SHT3x")
+            self.api("time", str(MIDNIGHT + 56))
+            self.wait_for("status", history_days=2)
+
+        hour = self.api("history?range=1h")
+        day = self.api("history?range=1d")
+        self.assertEqual(hour["temp"][-3:], [20, 25, None])
+        self.assertEqual(hour["co2"][-3:], [800, None, None])
+        self.assertEqual(day["temp"][-1], 22.5)
+        self.assertEqual(day["rh"][-1], 45)
+        self.assertEqual(day["co2"][-1], 800)
+
+    def test_oldest_day_evicted(self):
+        with self.sensor_bus() as bus:
+            self.record_before_midnight(bus)
+            self.assertEqual(self.api("history?range=1h")["co2"][-2], 800)
+            for offset in range(1, 50):
+                self.api("time", str(MIDNIGHT + offset * DAY))
+                self.wait_for("status", history_days=offset + 1)
+
+            # 天数达到上限后不再增长，须靠新样本确认第 51 天已入库。
+            self.api("time", str(MIDNIGHT + 49 * DAY + 56))
+            self.wait_for("history?range=1h", co2=[None] * 58 + [800, None])
+            self.api("time", str(MIDNIGHT))
+            # 新文件可读时清理可能还在进行，复位又会单独触发清理。
+            self.wait_for("history?range=1h", t0=MIDNIGHT - 59 * 60, co2=[None] * 60)
+            self.assertEqual(self.api("status")["history_days"], 50)
 
     def test_ota_rollback_without_ip(self):
         self.upgrade_and_reset(ap=True, ip=None)
