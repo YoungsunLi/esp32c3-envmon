@@ -6,6 +6,7 @@
 [![ESP-IDF: v6.1.1](https://img.shields.io/badge/ESP--IDF-v6.1.1-00979D)](https://docs.espressif.com/projects/esp-idf/zh_CN/v6.1.1/esp32c3/index.html)
 [![BTHome: v2](https://img.shields.io/badge/BTHome-v2-0082FC?logo=bluetooth&logoColor=white)](https://bthome.io/format/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4CAF50)](LICENSE)
+[![CI](https://github.com/YoungsunLi/esp32c3-envmon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/YoungsunLi/esp32c3-envmon/actions/workflows/ci.yml)
 [![最新固件](https://img.shields.io/github/v/release/YoungsunLi/esp32c3-envmon?label=固件)](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)
 
 基于 ESP32-C3 的 CO₂ 和温湿度监测仪。读数显示在 ST7789 屏幕上，同时通过蓝牙按 BTHome v2 格式广播。内置网页可查看历史趋势、校准传感器、配网和升级固件，无需云服务。
@@ -31,20 +32,28 @@
 
 默认固件要求 ESP32-C3（芯片修订版不低于 v0.3）和至少 4 MB Flash。选用开发板或设计 PCB 时，按 [board.yaml](board.yaml) 的 `signals` 核对可用引脚（`io3` 即 GPIO3）。
 
-| 部件 | 接线 | 注意事项 |
-|---|---|---|
-| 温湿度传感器 | `SCL`、`SDA` | SHT4x（`0x44`、`0x45`、`0x46`）、SHT3x-DIS（`0x44`、`0x45`）或 HDC1080（`0x40`） |
-| CO₂ 传感器（三选一） | 共用 `SCL`、`SDA` | SCD30（`0x61`，SEL 悬空或接地）、SCD40 或 SCD41（均为 `0x62`） |
-| 240×280 ST7789 SPI 屏（图中为 1.69 英寸圆角 IPS 屏） | SCL → `LCD_SCLK`，SDA → `LCD_MOSI`，RES → `LCD_RST`，CS、DC、BLK 对应同名 `LCD_` 信号 | **不要把 SCL、SDA 接到传感器总线** |
-| 按键（默认复用 BOOT 键） | `BUTTON`，按下接地 | 使用内部上拉；复位时拉低 GPIO9 可进入下载模式 |
+**传感器和屏幕都标了 SCL、SDA，但不能接在一起。** 下图按 GPIO 编号标注，不代表排针顺序。橙点标出启动引脚，模块电源和地线未画出。
 
-各模块共地，按模块规格供电。I²C 总线使用 3.3 V 电平、100 kHz，检查模块自带的上拉，不要把总线拉到 5 V。SHT4x 裸芯片的供电上限为 3.6 V。SCD30 上电后最多需要 2 秒才应答，时钟拉伸最长 150 ms。
+![默认接线：两类传感器共用 GPIO3、4，屏幕的 SCL、SDA 单独接 GPIO6、7，BOOT 接 GPIO9](docs/wiring.svg)
+
+1. 断电接线。各模块共地，按模块规格供电。SHT4x 裸芯片供电不超过 3.6 V。
+2. **传感器（I²C）**：SCL 接 GPIO3，SDA 接 GPIO4。接两个模块时同名脚并联。总线为 3.3 V、100 kHz，检查模块自带的上拉，不要把总线拉到 5 V。
+3. **屏幕（SPI）**：240×280 ST7789 的 SCL、SDA 分别接 GPIO6（SCLK）、GPIO7（MOSI），CS、DC、RES、BLK 依次接 GPIO10、5、2、1。GPIO2 是启动引脚，板上要有上拉。照片中为 1.69 英寸圆角 IPS 屏。
+4. **按键**：开发板的 BOOT 键接在 GPIO9 时无需另接。外接按键接 GPIO9 和 GND，固件启用内部上拉。复位时按住会进入下载模式。
+
+| 模块 | I²C 地址 | 注意事项 |
+|---|---|---|
+| SCD30 | `0x61` | SEL 悬空或接地。上电后最多需要 2 秒才应答，时钟拉伸最长 150 ms |
+| SCD40、SCD41 | `0x62` | 与 SCD30 三选一 |
+| SHT4x | `0x44`、`0x45`、`0x46` | 地址取决于具体型号 |
+| SHT3x-DIS | `0x44`、`0x45` | 与 SHT4x 共用时注意地址冲突 |
+| HDC1080 | `0x40` | 固定地址 |
 
 同时接多个独立温湿度传感器时，I²C 地址不能冲突。固件按 `0x44`、`0x45`、`0x46`、`0x40` 的顺序识别，只用第一个，读取失败后才重新选择。
 
 屏幕使用 RGB565，可视区对应 ST7789 240×320 显存的中间 280 行（行偏移 20）。背光控制端 BLK 使用 5 kHz PWM，高电平有效。
 
-默认接线下，80 MHz SPI 的时钟、数据和片选走 IOMUX。屏幕复位脚使用的 GPIO2 是启动引脚，板上要有上拉。
+默认接线下，80 MHz SPI 的时钟、数据和片选走 IOMUX。
 
 ## 快速开始
 
@@ -83,15 +92,23 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 **屏幕**：首页显示时钟、CO₂ 和温湿度，系统页显示网络、版本、运行时间、空闲内存、历史天数和对时来源。短按 BOOT 键翻页，长按 0.5 秒熄屏，再按点亮。网页「设置 → 屏幕」可切换屏幕语言（默认简体中文，独立于网页），也可控制亮屏、日夜亮度、180° 旋转和颜色反转（默认开启）。
 
+ST7789 模拟器截图（示例数据）：
+
+![首页和系统页：时钟、环境读数、Wi-Fi 连接和设备状态](docs/display.png)
+
 **网页**：「读数」页显示露点、近 24 小时极值和历史趋势。设备通过 SNTP（`ntp.aliyun.com`、`cn.pool.ntp.org`）对时，无法访问外网时可由浏览器校时。对时后，每分钟的平均值写入 `storage` 分区的 littlefs，每个样本 10 字节，每天按 UTC 零点分文件，最多保留 50 个日文件。
 
 **时区**：在「设置 → 设备时区」选择城市或固定 UTC 偏移，默认 `UTC+08:00`。城市按固件内置规则自动切换夏令时，法规变化后可能需要更新固件。固定偏移全年不变。屏幕时钟、网页趋势、夜间亮度和自动换季都按设备当地时间计算，与浏览器时区和语言无关。切换时区不会改写历史记录。
 
-**蓝牙**：设备名默认为 `envmon`，每秒发送一次不可连接的 [BTHome v2](https://bthome.io/format/) 明文广播，缺失的读数不发送。可使用 Home Assistant 的 BTHome 集成接收。
+**蓝牙**：设备名默认为 `envmon`，每秒发送一次不可连接的 [BTHome v2](https://bthome.io/format/) 明文广播，缺失的读数不发送。在 Home Assistant 中先配置 [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/)，再到「设置 → 设备与服务」添加自动发现的 [BTHome](https://www.home-assistant.io/integrations/bthome/) 设备。无需蓝牙配对或给监测仪配网。
 
 **Wi-Fi**：设备在 NVS 中保存最多 5 个网络。开机或掉线后，只有一个网络时直接连接；有多个时先按信号从强到弱尝试能搜到的网络，再尝试未搜到的网络。网页指定的网络优先尝试，失败后再试其余网络。认证超时或失败（原因码 2、202）时立即重试一次，两次共用该网络的 15 秒等待时间。全部失败则开启热点，每 30 秒重试，联网 10 秒后关闭热点。
 
 **升级**：在设备网页的「固件」页上传 [ota.bin](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest/download/ota.bin) 或自行构建的 `build/esp32c3-envmon.bin`，不要上传 `factory.bin`。新固件通过 Wi-Fi 取得 IP 地址后才确认升级。联网失败本身不会触发回滚，在确认前复位才会回滚。若上传时连接中断，先核对版本和运行分区，不要直接重传。
+
+手机网页预览（示例数据）：
+
+![左上为读数和历史趋势，右上为传感器与屏幕设置，左下为固件升级，右下为 Wi-Fi 网络管理](docs/webui.png)
 
 ## HTTP 接口
 
@@ -199,14 +216,15 @@ docker run --rm --network none -v "$PWD:/project:ro" -w /project \
 
 ### 修改引脚
 
-[board.yaml](board.yaml) 的 `signals` 与[引脚头文件](components/board/include/board_pins.h)一一对应：信号名加 `ENVMON_` 前缀，`ioN` 对应 `GPIO_NUM_N`。改接线时两者一起提交；修改 I²C、屏幕 CS/DC 或按键引脚时，同步调整 `tests/firmware.py` 中 `SensorBus` 和 `Screen` 的接线。引脚取舍见 [ESP32-C3 GPIO 速查](https://lsun.net/posts/esp32-c3-gpio/)。
+[board.yaml](board.yaml) 的 `signals` 与[引脚头文件](components/board/include/board_pins.h)一一对应：信号名加 `ENVMON_` 前缀，`ioN` 对应 `GPIO_NUM_N`。改默认接线时同步更新[接线图](docs/wiring.svg)和两版 README，与引脚定义一起提交；修改 I²C、屏幕 CS/DC 或按键引脚时，同步调整 `tests/firmware.py` 中 `SensorBus` 和 `Screen` 的接线。引脚取舍见 [ESP32-C3 GPIO 速查](https://lsun.net/posts/esp32-c3-gpio/)。
 
 使用 `pinplan` 时，在仓库根目录校验并生成头文件：
 
 ```sh
 pinplan validate board.yaml --chip esp32c3
 pinplan fw board.yaml -o components/board/include/board_pins.h
-pinplan scan board.yaml .
+pinplan scan board.yaml components
+pinplan scan board.yaml main
 ```
 
 ### 代码结构

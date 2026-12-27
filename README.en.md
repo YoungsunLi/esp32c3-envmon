@@ -6,6 +6,7 @@
 [![ESP-IDF: v6.1.1](https://img.shields.io/badge/ESP--IDF-v6.1.1-00979D)](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/index.html)
 [![BTHome: v2](https://img.shields.io/badge/BTHome-v2-0082FC?logo=bluetooth&logoColor=white)](https://bthome.io/format/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4CAF50)](LICENSE)
+[![CI](https://github.com/YoungsunLi/esp32c3-envmon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/YoungsunLi/esp32c3-envmon/actions/workflows/ci.yml)
 [![Latest firmware](https://img.shields.io/github/v/release/YoungsunLi/esp32c3-envmon?label=firmware)](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)
 
 An ESP32-C3 monitor for CO₂, temperature and relative humidity. It shows readings on an ST7789 display and broadcasts them over Bluetooth LE using BTHome v2. The built-in web interface lets you view trends, calibrate sensors, set up Wi-Fi and update the firmware. No cloud service is required.
@@ -31,20 +32,28 @@ The CO₂ module can also measure temperature and humidity, but self-heating can
 
 The default firmware requires an ESP32-C3 (chip revision v0.3 or later) with at least 4 MB of flash. Before choosing a board or designing a PCB, check the pins under `signals` in [board.yaml](board.yaml). For example, `io3` means GPIO3.
 
-| Part | Connections | Notes |
-|---|---|---|
-| Temperature and humidity sensor | `SCL`, `SDA` | SHT4x (`0x44`, `0x45`, `0x46`), SHT3x-DIS (`0x44`, `0x45`) or HDC1080 (`0x40`) |
-| CO₂ sensor (choose one) | Share `SCL` and `SDA` with the other sensor | SCD30 (`0x61`, leave SEL floating or ground it), SCD40 or SCD41 (both `0x62`) |
-| 240×280 ST7789 SPI display (pictured: 1.69-inch IPS with rounded corners) | SCL → `LCD_SCLK`, SDA → `LCD_MOSI`, RES → `LCD_RST`, CS → `LCD_CS`, DC → `LCD_DC`, BLK → `LCD_BLK` | **Do not connect the display's SCL and SDA to the I²C sensor bus.** |
-| Button (BOOT by default) | `BUTTON`, short to ground when pressed | Uses an internal pull-up. Holding GPIO9 low at reset enters download mode. |
+**The sensors and display both have pins labeled SCL and SDA. Do not wire them together.** The diagram uses GPIO numbers, not physical header positions. Orange dots mark strapping pins. Module power and ground wires are omitted.
 
-Connect all grounds together and power each module according to its specifications. The I²C bus runs at 100 kHz with 3.3 V logic. Check the pull-ups on each module: **do not pull the bus up to 5 V**. The bare SHT4x chip takes at most 3.6 V. The SCD30 may take up to 2 seconds to respond after power-up and can stretch the clock for up to 150 ms.
+![Default wiring: sensors share GPIO3 and GPIO4. Display SCL and SDA use GPIO6 and GPIO7. BOOT uses GPIO9.](docs/wiring.svg)
+
+1. Disconnect power before wiring. Connect all grounds together and power each module according to its specifications. The bare SHT4x chip takes at most 3.6 V.
+2. **Sensors (I²C):** connect SCL to GPIO3 and SDA to GPIO4. Both sensors share these two lines. The bus runs at 100 kHz with 3.3 V logic. Check the pull-ups on each module: do not pull the bus up to 5 V.
+3. **Display (SPI):** on a 240×280 ST7789, connect SCL to GPIO6 (SCLK) and SDA to GPIO7 (MOSI). Connect CS, DC, RES and BLK to GPIO10, 5, 2 and 1 respectively. GPIO2 is a strapping pin and needs a pull-up on the board. The photo shows a 1.69-inch IPS display with rounded corners.
+4. **Button:** if your board has a BOOT button on GPIO9, use it. Otherwise wire a push button between GPIO9 and GND. The firmware enables the internal pull-up. Holding the button at reset enters download mode.
+
+| Module | I²C address | Notes |
+|---|---|---|
+| SCD30 | `0x61` | Leave SEL floating or ground it. Allow up to 2 seconds after power-up and up to 150 ms for clock stretching. |
+| SCD40, SCD41 | `0x62` | Choose just one of the three CO₂ modules. |
+| SHT4x | `0x44`, `0x45`, `0x46` | Address depends on the part number. |
+| SHT3x-DIS | `0x44`, `0x45` | Check for address conflicts with SHT4x. |
+| HDC1080 | `0x40` | Fixed address. |
 
 If you connect multiple temperature and humidity sensors, give each a unique address. The firmware probes `0x44`, `0x45`, `0x46` and `0x40` in that order. It uses the first sensor it identifies until a read fails.
 
 The display uses RGB565 and shows the middle 280 rows of the ST7789's 240×320 frame buffer (row offset 20). BLK drives the backlight with active-high 5 kHz PWM.
 
-With the default wiring, the 80 MHz SPI clock, data and chip select signals use the IO MUX. GPIO2 doubles as the display reset line and a strapping pin. Make sure the board has a pull-up on it.
+With the default wiring, the 80 MHz SPI clock, data and chip select signals use the IO MUX.
 
 ## Quick start
 
@@ -83,15 +92,23 @@ Both sensor types support hot swapping. The log shows `nan` until the first vali
 
 **Display.** The home page shows the time, CO₂, temperature and humidity. The system page shows network details, firmware version, uptime, free memory, days of history and the clock source. Press BOOT briefly to switch pages. Hold for 0.5 seconds to turn the screen off and press again to wake it. In **Settings → Display**, select **English** to change the screen language. The display defaults to Simplified Chinese, independently of the browser. You can also turn the screen on or off, set day and night brightness, rotate it 180° and toggle color inversion (on by default).
 
+ST7789 emulator screenshots with sample data:
+
+![Home and system pages showing the clock, readings, Wi-Fi connection and device status](docs/display.en.png)
+
 **Web interface.** The **Readings** tab shows the dew point, 24-hour highs and lows, and historical trends. The device syncs its clock via SNTP (`ntp.aliyun.com`, `cn.pool.ntp.org`) or uses the browser clock when offline. After clock sync, the device stores one-minute averages in littlefs on the `storage` partition (10 bytes per record). It keeps up to 50 daily files, with each day starting at midnight UTC.
 
 **Time zone.** In **Settings → Device time zone**, choose a city or a fixed UTC offset (default `UTC+08:00`). Cities use daylight saving rules built into the firmware. Changes to local rules may require a firmware update. Fixed offsets stay the same all year. The display clock, web charts, night brightness and automatic season selection use device time, regardless of browser time zone or language. Changing the time zone does not rewrite history.
 
-**Bluetooth.** The device name defaults to `envmon`. It sends a non-connectable, unencrypted [BTHome v2](https://bthome.io/format/) advertisement every second, omitting missing readings. Home Assistant can receive these broadcasts through its BTHome integration.
+**Bluetooth.** The device name defaults to `envmon`. It sends a non-connectable, unencrypted [BTHome v2](https://bthome.io/format/) advertisement every second, omitting missing readings. In Home Assistant, configure [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/), then go to **Settings → Devices & services** and add the discovered [BTHome](https://www.home-assistant.io/integrations/bthome/) device. The monitor needs neither Bluetooth pairing nor Wi-Fi for this.
 
 **Wi-Fi.** The device stores up to five networks in NVS. At startup or after a disconnect, it connects directly if there's only one saved network. Otherwise it tries visible networks in descending signal strength, then the ones it couldn't find. A network selected in the web interface takes priority. On authentication timeout or failure (reason 2 or 202), it retries once within the same 15-second window. If all networks fail, it opens the setup hotspot and retries every 30 seconds. The hotspot closes 10 seconds after the device connects.
 
 **Firmware updates.** In **Firmware (固件)**, upload [ota.bin](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest/download/ota.bin) or your own `build/esp32c3-envmon.bin`, **not `factory.bin`**. The new firmware confirms the update only after it obtains an IP address over Wi-Fi. A failed connection alone does not trigger a rollback. Resetting before confirmation does. If the upload connection drops, check the version and running partition before retrying.
+
+Mobile web interface with sample data:
+
+![Readings and trends (top left), sensor and display settings (top right), firmware updates (bottom left) and Wi-Fi networks (bottom right).](docs/webui.en.png)
 
 ## HTTP API
 
@@ -199,14 +216,15 @@ Set `ENVMON_SCREENSHOTS` to an existing empty directory to export `home.png` and
 
 ### Changing pins
 
-The `signals` in [board.yaml](board.yaml) map directly to the [pin header](components/board/include/board_pins.h). Each signal name gets the prefix `ENVMON_` and `ioN` becomes `GPIO_NUM_N`. Commit both files together. If you change I²C, display CS/DC or button pins, also update the wiring in `SensorBus` and `Screen` in `tests/firmware.py`. See the [ESP32-C3 GPIO reference](https://lsun.net/posts/esp32-c3-gpio/) (in Chinese) for pin selection trade-offs.
+The `signals` in [board.yaml](board.yaml) map directly to the [pin header](components/board/include/board_pins.h). Each signal name gets the prefix `ENVMON_` and `ioN` becomes `GPIO_NUM_N`. When changing the default pins, update the [wiring diagram](docs/wiring.svg) and both READMEs in the same commit as the pin definitions. If you change I²C, display CS/DC or button pins, also update the wiring in `SensorBus` and `Screen` in `tests/firmware.py`. See the [ESP32-C3 GPIO reference](https://lsun.net/posts/esp32-c3-gpio/) (in Chinese) for pin selection trade-offs.
 
 If you use `pinplan`, run these commands from the repository root to validate the wiring and generate the header:
 
 ```sh
 pinplan validate board.yaml --chip esp32c3
 pinplan fw board.yaml -o components/board/include/board_pins.h
-pinplan scan board.yaml .
+pinplan scan board.yaml components
+pinplan scan board.yaml main
 ```
 
 ### Code layout
