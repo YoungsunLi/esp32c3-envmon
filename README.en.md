@@ -50,7 +50,7 @@ With the default wiring, the 80 MHz SPI clock, data and chip select signals use 
 
 ### First installation
 
-Connect the board with a USB data cable. Open the [web installer](https://youngsunli.github.io/esp32c3-envmon/) in desktop Chrome or Edge, select the serial port and confirm the installation. **The web installer erases all data on the device.** Then [set up Wi-Fi](#set-up-wi-fi).
+Connect the board with a USB data cable. Open the [web installer](https://youngsunli.github.io/esp32c3-envmon/?lang=en) in desktop Chrome or Edge, select the serial port and confirm the installation. **The web installer erases all data on the device.** Then [set up Wi-Fi](#set-up-wi-fi).
 
 To flash manually, download `factory.bin` from the [latest release](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest), verify it against `SHA256SUMS` and write it at address `0x0`. To [update an existing device](#everyday-use), use `ota.bin` instead.
 
