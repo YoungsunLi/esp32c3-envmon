@@ -50,7 +50,7 @@
 
 ### 首次烧录
 
-用 USB 数据线连接开发板，用电脑上的 Chrome 或 Edge 打开[在线刷机页](https://youngsunli.github.io/esp32c3-envmon/)，选择串口并确认安装。**在线安装会清空设备数据。** 完成后直接[配网](#首次配网)。
+用 USB 数据线连接开发板，用电脑上的 Chrome 或 Edge 打开[在线刷机页](https://youngsunli.github.io/esp32c3-envmon/?lang=zh)，选择串口并确认安装。**在线安装会清空设备数据。** 完成后直接[配网](#首次配网)。
 
 手动烧录可从[最新发布](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)下载 `factory.bin`，按 `SHA256SUMS` 校验后写入地址 `0x0`。已有设备请用 `ota.bin` [升级](#日常使用)。
 
