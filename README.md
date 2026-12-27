@@ -165,6 +165,22 @@ curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
 
 为给双 OTA 分区和内嵌网页留出空间，默认用 `-Os` 编译，断言和错误检查不打印详情。可用 `idf.py monitor` 自动解析回溯，或用 `riscv32-esp-elf-addr2line -e build/esp32c3-envmon.elf <地址>` 定位。单步调试时可在 `menuconfig` 中改回 `-Og` 并开启断言和错误日志。
 
+### 模拟器回归测试
+
+用未预设 Wi-Fi 的默认配置构建，在仓库根目录执行 `idf.py build merge-bin -o factory.bin`。
+
+**Linux（x86_64、ARM64）、macOS（Apple Silicon）和 Windows（WSL）**：将对应平台的 [esp-emu v1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0) 放入 `PATH`，用 Python 3.10+ 执行 `python3 -I tests/firmware.py`。Windows 可在 PowerShell 中构建，再从 WSL 的同一仓库目录运行测试。
+
+**Intel Mac**：没有原生模拟器。下载 Linux x86_64 版，用 Docker 运行，将 `/path/to/esp-emu` 换成解压后的可执行文件路径：
+
+```sh
+docker run --rm --network none -v "$PWD:/project:ro" -w /project \
+  -v "/path/to/esp-emu:/usr/local/bin/esp-emu:ro" \
+  python:3.12-slim python3 -I tests/firmware.py
+```
+
+测试通过回环端口访问模拟器，核对虚拟 SHT4x 读数、CO₂ 缺测和配网后关闭热点，不需要开发板。
+
 ### 修改引脚
 
 [board.yaml](board.yaml) 的 `signals` 与[引脚头文件](components/board/include/board_pins.h)一一对应：信号名加 `ENVMON_` 前缀，`ioN` 对应 `GPIO_NUM_N`。改接线时两者一起提交。引脚取舍见 [ESP32-C3 GPIO 速查](https://lsun.net/posts/esp32-c3-gpio/)。
