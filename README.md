@@ -189,10 +189,13 @@ docker run --rm --network none -v "$PWD:/project:ro" -w /project \
 - 传感器：用虚拟 I²C 固定样本核对 15 种组合的识别、读数和温湿度来源，另测热插拔、CRC 错误恢复、SCD30 校准指令和 SCD40/41 提前校准返回 409。
 - 历史：核对跨日重启后保留的分钟记录、聚合时跳过缺测值，以及写入第 51 天时淘汰最早一天。
 - 配网和 OTA：核对配网后关闭热点。将同一固件上传到另一分区，验证取得 IP 前复位会回滚、取得 IP 后复位保留新分区。
+- 屏幕：从 SPI 数据还原 240×280 可见区，模拟两次 BOOT 短按，检查翻页后能回到原画面。
+
+设置 `ENVMON_SCREENSHOTS` 为已有的空目录，可导出 `home.png` 和 `system.png`。只测屏幕时执行 `python3 -I tests/firmware.py FirmwareTest.test_display`。用 Docker 导出时，在镜像名前加 `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out`。
 
 ### 修改引脚
 
-[board.yaml](board.yaml) 的 `signals` 与[引脚头文件](components/board/include/board_pins.h)一一对应：信号名加 `ENVMON_` 前缀，`ioN` 对应 `GPIO_NUM_N`。改接线时两者一起提交；修改 I²C 引脚时，同步调整 `tests/firmware.py` 中 `SensorBus.claims` 的接线。引脚取舍见 [ESP32-C3 GPIO 速查](https://lsun.net/posts/esp32-c3-gpio/)。
+[board.yaml](board.yaml) 的 `signals` 与[引脚头文件](components/board/include/board_pins.h)一一对应：信号名加 `ENVMON_` 前缀，`ioN` 对应 `GPIO_NUM_N`。改接线时两者一起提交；修改 I²C、屏幕 CS/DC 或按键引脚时，同步调整 `tests/firmware.py` 中 `SensorBus` 和 `Screen` 的接线。引脚取舍见 [ESP32-C3 GPIO 速查](https://lsun.net/posts/esp32-c3-gpio/)。
 
 使用 `pinplan` 时，在仓库根目录校验并生成头文件：
 

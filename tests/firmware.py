@@ -1,4 +1,5 @@
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -8,9 +9,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from http.client import HTTPConnection, IncompleteRead
 from pathlib import Path
+from queue import Queue
 
 sys.path.append(str(Path(__file__).parent / "esp-emulator/tools"))
-from cosim_tcp import Device, Session, i2c_claim
+from cosim_tcp import Device, Session, gpio_claim, i2c_claim, pulse_drive, spi_claim
+from cosim_tcp.devices.lcd_view import MAX_SIDE, Panel
+from cosim_tcp.picture import png
 
 WIFI = {"ssid": "envmon-test", "password": "emulator-only"}
 DAY = 86400
@@ -60,6 +64,43 @@ class SensorBus(Device):
             return True, b""
         data = self.pending.pop(t.addr)
         return len(data) == t.read_len, data
+
+
+class Screen(Device):
+    BUTTON = 9
+
+    def __init__(self):
+        super().__init__(None)
+        self.panel = Panel(dc_pin=5)
+        self.frames = Queue()
+        self.capture_at = None
+        self.resets = 0
+
+    def reset(self):
+        self.resets += 1
+        self.panel.reset()
+
+    def claims(self):
+        return [spi_claim(10), gpio_claim(1 << self.BUTTON)]
+
+    def spi(self, transfer):
+        self.panel.transfer(transfer)
+
+    def tick(self, now):
+        if self.capture_at is not None and now >= self.capture_at:
+            self.capture_at = None
+            self.frames.put(bytes(self.panel.fb))
+
+    def press(self):
+        self.bus.send(pulse_drive(self.bus.now + 10_000_000, self.BUTTON, False, [150_000_000]))
+
+    def capture(self):
+        # 按模拟时间等过一次 1 秒的界面刷新，避免宿主机负载改变按键和截图的先后关系。
+        self.capture_at = self.bus.now + 1_500_000_000
+        frame = self.frames.get(timeout=8)
+        # 这块 IPS 面板的极性与模拟器相反，可见区是显存的第 20～299 行。
+        rgb = frame.translate(bytes(reversed(range(256))))
+        return [rgb[y * MAX_SIDE * 3:(y * MAX_SIDE + 240) * 3] for y in range(20, 300)]
 
 
 class FirmwareTest(unittest.TestCase):
@@ -133,16 +174,44 @@ class FirmwareTest(unittest.TestCase):
                       co2_ppm=800 if co2 else None, co2_sensor=co2)
 
     @contextmanager
-    def sensor_bus(self):
+    def sensor_bus(self, *parts):
         bus = SensorBus()
-        session = Session(self.bus_port, [bus])
+        devices = [bus, *parts]
+        session = Session(self.bus_port, devices)
         with closing(session.sock), ThreadPoolExecutor(1) as worker:
             task = worker.submit(session.run)
             try:
                 yield bus
             finally:
-                bus.finish()
+                for device in devices:
+                    device.finish()
                 self.assertEqual(task.result(), [])
+
+    def test_display(self):
+        screen = Screen()
+        with self.sensor_bus(screen) as bus:
+            bus.devices = CO2["SCD30"] | TEMP_RH["SHT4x"][0]
+            # 总线在启动后才接入，复位才能捕获屏幕初始化和首帧。
+            self.reset()
+            self.wait_for("status", ap=True)
+            home = screen.capture()
+            screen.press()
+            system = screen.capture()
+            screen.press()
+            self.assertEqual(screen.capture(), home)
+            self.assertEqual(screen.resets, 1)
+            self.assertEqual((screen.panel.width, screen.panel.height), (240, 300))
+
+        # 首页卡片间隙在 154～159 行，系统页在 126～131 行；仅颜色变化不算翻页。
+        for page, gap, card in ((home, 156, 128), (system, 128, 156)):
+            background = page[0]
+            self.assertEqual(page[gap], background)
+            self.assertNotEqual(page[card], background)
+
+        if output := os.environ.get("ENVMON_SCREENSHOTS"):
+            for name, image in (("home.png", home), ("system.png", system)):
+                with (Path(output) / name).open("xb") as file:
+                    file.write(png(240, 280, image))
 
     def test_sensor_matrix(self):
         with self.sensor_bus() as bus:
