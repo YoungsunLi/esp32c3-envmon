@@ -1,5 +1,7 @@
 # esp32c3-envmon
 
+简体中文 · [English](README.en.md)
+
 [![MCU: ESP32-C3](https://img.shields.io/badge/MCU-ESP32--C3-E7352C?logo=espressif&logoColor=white)](https://www.espressif.com/zh-hans/products/socs/esp32-c3)
 [![ESP-IDF: v6.1.1](https://img.shields.io/badge/ESP--IDF-v6.1.1-00979D)](https://docs.espressif.com/projects/esp-idf/zh_CN/v6.1.1/esp32c3/index.html)
 [![BTHome: v2](https://img.shields.io/badge/BTHome-v2-0082FC?logo=bluetooth&logoColor=white)](https://bthome.io/format/)
@@ -133,7 +135,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 ### 网络与升级
 
-`GET /api/wifi` 返回已保存的网络。`target` 是正在处理的网络，空字符串表示空闲；`last` 是上次连接的 Unix 秒数，未连接过为 0：
+`GET /api/wifi` 返回已保存的网络。`target` 是正在处理的网络，空字符串表示空闲；`last` 是最近记录的连接时间（Unix 秒），未记录为 0。对时前不记录，每个网络每个 UTC 日最多记录一次：
 
 ```json
 {"target":"","ap":false,"saved":[{"ssid":"Lab","connected":true,"last":1757116800}]}

@@ -1,0 +1,234 @@
+# esp32c3-envmon
+
+[简体中文](README.md) · English
+
+[![MCU: ESP32-C3](https://img.shields.io/badge/MCU-ESP32--C3-E7352C?logo=espressif&logoColor=white)](https://www.espressif.com/en/products/socs/esp32-c3)
+[![ESP-IDF: v6.1.1](https://img.shields.io/badge/ESP--IDF-v6.1.1-00979D)](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/index.html)
+[![BTHome: v2](https://img.shields.io/badge/BTHome-v2-0082FC?logo=bluetooth&logoColor=white)](https://bthome.io/format/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-4CAF50)](LICENSE)
+[![Latest firmware](https://img.shields.io/github/v/release/YoungsunLi/esp32c3-envmon?label=firmware)](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)
+
+An ESP32-C3 monitor for CO₂, temperature and relative humidity. It shows readings on an ST7789 display and broadcasts them over Bluetooth LE using BTHome v2. The built-in web interface lets you view trends, calibrate sensors, set up Wi-Fi and update the firmware. No cloud service is required.
+
+## Supported sensors
+
+**One firmware image supports 15 combinations**: six standalone modules and the nine pairs below. Each SHT family counts as one option. The firmware detects replacement sensors automatically, so there's no need to reflash.
+
+| CO₂ module | SHT4x | SHT3x | HDC1080 |
+|---|:---:|:---:|:---:|
+| **SCD30** | ✅ | ✅ | ✅ |
+| **SCD40** | ✅ | ✅ | ✅ |
+| **SCD41** | ✅ | ✅ | ✅ |
+
+- **SHT4x**: SHT40, SHT41, SHT43 and SHT45.
+- **SHT3x-DIS**: digital I²C versions of SHT30, SHT31, SHT33 and SHT35. The analog SHT3x-ARP is not supported.
+
+The CO₂ module can also measure temperature and humidity, but self-heating can affect the readings. The firmware prefers a separate temperature and humidity sensor when available. **Settings (设置)** shows which sensor is in use. For SHT sensors it shows the family name only.
+
+![A breadboard monitor displaying CO₂, temperature and humidity. From left to right: SHT41, SCD30, ST7789 and an ESP32-C3 development board.](docs/breadboard.jpg)
+
+## Hardware and wiring
+
+The default firmware requires an ESP32-C3 (chip revision v0.3 or later) with at least 4 MB of flash. Before choosing a board or designing a PCB, check the pins under `signals` in [board.yaml](board.yaml). For example, `io3` means GPIO3.
+
+| Part | Connections | Notes |
+|---|---|---|
+| Temperature and humidity sensor | `SCL`, `SDA` | SHT4x (`0x44`, `0x45`, `0x46`), SHT3x-DIS (`0x44`, `0x45`) or HDC1080 (`0x40`) |
+| CO₂ sensor (choose one) | Share `SCL` and `SDA` with the other sensor | SCD30 (`0x61`, leave SEL floating or ground it), SCD40 or SCD41 (both `0x62`) |
+| 240×280 ST7789 SPI display (pictured: 1.69-inch IPS with rounded corners) | SCL → `LCD_SCLK`, SDA → `LCD_MOSI`, RES → `LCD_RST`, CS → `LCD_CS`, DC → `LCD_DC`, BLK → `LCD_BLK` | **Do not connect the display's SCL and SDA to the I²C sensor bus.** |
+| Button (BOOT by default) | `BUTTON`, short to ground when pressed | Uses an internal pull-up. Holding GPIO9 low at reset enters download mode. |
+
+Connect all grounds together and power each module according to its specifications. The I²C bus runs at 100 kHz with 3.3 V logic. Check the pull-ups on each module: **do not pull the bus up to 5 V**. The bare SHT4x chip takes at most 3.6 V. The SCD30 may take up to 2 seconds to respond after power-up and can stretch the clock for up to 150 ms.
+
+If you connect multiple temperature and humidity sensors, give each a unique address. The firmware probes `0x44`, `0x45`, `0x46` and `0x40` in that order. It uses the first sensor it identifies until a read fails.
+
+The display uses RGB565 and shows the middle 280 rows of the ST7789's 240×320 frame buffer (row offset 20). BLK drives the backlight with active-high 5 kHz PWM.
+
+With the default wiring, the 80 MHz SPI clock, data and chip select signals use the IO MUX. GPIO2 doubles as the display reset line and a strapping pin. Make sure the board has a pull-up on it.
+
+## Quick start
+
+### First installation
+
+Connect the board with a USB data cable. Open the [web installer](https://youngsunli.github.io/esp32c3-envmon/) in desktop Chrome or Edge, select the serial port and confirm the installation. **The web installer erases all data on the device.** Then [set up Wi-Fi](#set-up-wi-fi).
+
+To flash manually, download `factory.bin` from the [latest release](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest), verify it against `SHA256SUMS` and write it at address `0x0`. To [update an existing device](#everyday-use), use `ota.bin` instead.
+
+### Build from source
+
+Follow [Espressif's getting started guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/get-started/index.html) to install and activate ESP-IDF v6.1.1. Run these commands from the repository root, replacing `COM5` with your serial port. `sdkconfig.defaults` sets the target chip. The first build downloads managed components. You don't need `pinplan` to build the firmware.
+
+```sh
+idf.py build
+idf.py -p COM5 flash monitor
+```
+
+The console uses the chip's native USB Serial/JTAG interface. If your board has multiple USB ports, use the native one to read the logs. The device prints one set of readings per second:
+
+```text
+I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
+```
+
+Both sensor types support hot swapping. The log shows `nan` until the first valid sample arrives. By default the SCD30 measures every 2 seconds and the SCD40 and SCD41 every 5 seconds. You can ignore NimBLE's `Failed to persist local IRK` message at boot: a broadcast-only device does not need to store keys.
+
+### Set up Wi-Fi
+
+**The setup hotspot is open and the HTTP API has no authentication. Anyone who can reach the device, including over the hotspot, can change settings and upload firmware.** Use it only on trusted networks and keep it off the public internet.
+
+1. On first boot, if you haven't preset Wi-Fi credentials, connect your phone to `envmon-setup` and open <http://192.168.4.1/>.
+2. In **Network (网络)**, scan for or enter the name of your 2.4 GHz network, enter the password and tap **Save and connect (保存并连接)**.
+3. Once the device connects, rejoin the same network on your phone and open <http://envmon.local/>. If the hostname doesn't resolve, press BOOT briefly to open the system page on the display and use the IP address shown there.
+
+## Everyday use
+
+**Display.** The home page shows the time, CO₂, temperature and humidity. The system page shows network details, firmware version, uptime, free memory, days of history and the clock source. Press BOOT briefly to switch pages. Hold for 0.5 seconds to turn the screen off and press again to wake it. In **Settings (设置)** you can turn the screen on or off, set day and night brightness, rotate it 180° and toggle color inversion (on by default).
+
+**Web interface.** **Readings (读数)** shows the dew point, 24-hour highs and lows, and historical trends. The device syncs its clock via SNTP (`ntp.aliyun.com`, `cn.pool.ntp.org`) or uses the browser clock when offline. The device time zone is fixed at UTC+8. After clock sync, the device stores one-minute averages in littlefs on the `storage` partition (10 bytes per record). Each day has its own file. You can view up to 50 days of history.
+
+**Bluetooth.** The device name defaults to `envmon`. It sends a non-connectable, unencrypted [BTHome v2](https://bthome.io/format/) advertisement every second, omitting missing readings. Home Assistant can receive these broadcasts through its BTHome integration.
+
+**Wi-Fi.** The device stores up to five networks in NVS. At startup or after a disconnect, it connects directly if there's only one saved network. Otherwise it tries visible networks in descending signal strength, then the ones it couldn't find. A network selected in the web interface takes priority. On authentication timeout or failure (reason 2 or 202), it retries once within the same 15-second window. If all networks fail, it opens the setup hotspot and retries every 30 seconds. The hotspot closes 10 seconds after the device connects.
+
+**Firmware updates.** In **Firmware (固件)**, upload [ota.bin](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest/download/ota.bin) or your own `build/esp32c3-envmon.bin`, **not `factory.bin`**. The new firmware confirms the update only after it obtains an IP address over Wi-Fi. Resetting the device before confirmation rolls it back to the previous firmware.
+
+Mobile web interface with sample data:
+
+![Readings and trends (top left), sensor and display settings (top right), firmware updates (bottom left) and Wi-Fi networks (bottom right).](docs/webui.png)
+
+## HTTP API
+
+### Readings and time
+
+`GET /api/readings` returns the latest readings and sensor models. Missing values are `null`. If `temp_rh_sensor` and `co2_sensor` name the same model, temperature and humidity come from the CO₂ module.
+
+```json
+{"temp_c":27.84,"rh":60.8,"co2_ppm":1220,"temp_rh_sensor":"SHT4x","co2_sensor":"SCD41"}
+```
+
+`GET /api/history?range=1h|1d|3d|7d|30d|all` divides the requested interval into up to 300 equal time buckets and returns the mean for each, or `null` for an empty bucket. `t0` is the starting Unix timestamp and `step` is the bucket width in seconds. Example with some samples omitted:
+
+```text
+{"t0":1757116800,"step":288.0,"co2":[851,…],"temp":[27.84,…],"rh":[60.8,…]}
+```
+
+`GET /api/status` returns the device name, version, build time, running partition, uptime in seconds, free heap, days of history, device time and source (`sntp` / `browser` / `null`), SSID, IP address and RSSI (all three `null` when disconnected), and hotspot status (`ap`).
+
+`POST /api/time` sets the clock from the browser. Send a Unix timestamp in seconds as the request body.
+
+### Settings and sensors
+
+`GET /api/settings` returns CO₂ sensor settings, season and display settings. Only the active module has a value under `scd30` or `scd4x`; the other is `null`. The device reads SCD40/41 settings when you connect the sensor or change its settings. Opening the page does not interrupt measurements.
+
+```json
+{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true}}
+```
+
+`POST /api/settings` accepts a **flat** JSON object such as `{"brightness":60,"asc":true}`. All fields are optional:
+
+- `asc` (automatic self-calibration, boolean) and `altitude_m` (integer, 0–5000 m for SCD30 or 0–3000 m for SCD40/41) are stored on the sensor. Specify the model with `co2_sensor`, e.g. `{"co2_sensor":"SCD41","altitude_m":120}`. Only SCD30 accepts writes without a model. For SCD40/41, the firmware writes to EEPROM only when a value changes, then restarts measurement. Readings resume after about 5 seconds.
+- `season` (`auto` / `summer` / `winter`) selects the temperature and humidity comfort ranges.
+- `on`, `flip`, `invert` (booleans), `brightness`, `night_brightness` (0–100), `night_from`, `night_to` (whole hours, 0–23) take effect immediately. The night interval can span midnight. Set both hours to the same value to disable it. The device stores season and display settings in NVS.
+
+`POST /api/co2/frc` forces recalibration against a known CO₂ concentration, e.g. `{"co2_sensor":"SCD40","ppm":420}` (integer, 400–2000 ppm). Set the altitude first, then measure continuously in a stable reference gas for at least 3 minutes. SCD40/41 requests return 409 if it's too soon. Restart the timer if a settings change restarts measurement. `POST /api/scd30/frc` also accepts `{"ppm":420}` for SCD30 only.
+
+`POST /api/sht4x/heat` runs the SHT4x heater for 1 second. The [SHT4x datasheet](https://sensirion.com/media/documents/33FD6951/6A7C10A0/HT_DS_Datasheet_SHT4x_V7.3.pdf) requires an ambient temperature below 65 °C and a heater duty cycle no higher than 10%. Temperature and humidity are `null` during the one-minute cooldown. The request returns 409 if no SHT4x is detected or if the temperature is missing or at least 65 °C.
+
+### Networking and updates
+
+`GET /api/wifi` lists saved networks. `target` is the network the device is trying to join, or an empty string when idle. `last` is the most recently recorded connection time in Unix seconds, or 0 if none was recorded. The device records connections only after clock sync and at most once per network per UTC day.
+
+```json
+{"target":"","ap":false,"saved":[{"ssid":"Lab","connected":true,"last":1757116800}]}
+```
+
+`POST /api/wifi` saves a network and immediately tries to connect, replacing the password for an existing SSID. Send `{"ssid":"Lab","password":""}` for an open network. Otherwise the password must be 8–63 bytes.
+
+`POST /api/wifi/connect` and `POST /api/wifi/delete` take `{"ssid":"Lab"}`. You cannot delete a network while connected to it or while a connection attempt is in progress or queued. Connections are asynchronous. Poll `GET /api/wifi` until `target` is empty, then check `connected`.
+
+`POST /api/wifi/scan` takes about 5 seconds. It returns visible networks in descending signal strength, keeping only the strongest result per SSID. It returns 503 while the device is connecting.
+
+```json
+[{"ssid":"Lab","rssi":-58},{"ssid":"Home","rssi":-71}]
+```
+
+`POST /api/ota` accepts an application image and restarts the device after a successful write:
+
+```sh
+curl --data-binary @build/esp32c3-envmon.bin http://envmon.local/api/ota
+```
+
+## Development
+
+### Configuration and debugging
+
+Run `idf.py menuconfig` and open `envmon` to set the device name and preset Wi-Fi credentials. The name is used for BLE, the hostname, mDNS and the hotspot (with `-setup` appended). Use 1–12 ASCII letters, digits or hyphens. Do not start or end with a hyphen. At boot the firmware imports preset credentials only if the saved network list is empty. **Preset credentials are compiled into the firmware. Distribute only clean builds with the credentials left blank.**
+
+The local `sdkconfig` overrides `sdkconfig.defaults`. After changing the defaults, run `idf.py set-target esp32c3` to regenerate `sdkconfig`. The previous file is saved as `sdkconfig.old`.
+
+To fit two OTA slots and the embedded web interface, the default build uses `-Os` and omits detailed assertion and error messages. Use `idf.py monitor` to decode backtraces or run `riscv32-esp-elf-addr2line -e build/esp32c3-envmon.elf <address>`. For single-stepping, switch to `-Og` and enable assertion and error logging in `menuconfig`.
+
+### Emulator tests
+
+Build from the repository root with the default configuration and no preset Wi-Fi credentials. Before the first test, also fetch the Python bus modules missing from the `esp-emu` release package:
+
+```sh
+idf.py build merge-bin -o factory.bin
+git clone --depth 1 --branch v1.6.0 https://github.com/espressif/esp-emulator.git tests/esp-emulator
+```
+
+**Linux (x86_64 or ARM64), macOS (Apple Silicon) and Windows (WSL):** put the appropriate [esp-emu v1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0) executable on your `PATH`. Run `python3 -I tests/firmware.py` with Python 3.10 or later. On Windows you can build in PowerShell and run the tests from the same repository directory in WSL.
+
+**Intel Mac:** there is no native emulator. Download the Linux x86_64 binary and run it in Docker, replacing `/path/to/esp-emu` with the path to the extracted executable:
+
+```sh
+docker run --rm --network none -v "$PWD:/project:ro" -w /project \
+  -v "/path/to/esp-emu:/usr/local/bin/esp-emu:ro" \
+  python:3.12-slim python3 -I tests/firmware.py
+```
+
+The tests use loopback connections to the emulator. They do not flash a board.
+
+- **Sensors:** fixed samples on a virtual I²C bus verify detection, readings and the temperature and humidity source for all 15 combinations. Tests also cover hot swapping, CRC error recovery, the SCD30 calibration command and HTTP 409 for premature SCD40/41 calibration.
+- **History:** minute records survive a restart across midnight. Aggregation skips missing readings. Writing day 51 evicts the oldest day.
+- **Wi-Fi and OTA:** the hotspot closes after setup. The tests upload the same firmware to the other slot. Resetting before the device gets an IP address rolls back; resetting afterwards keeps the new slot.
+- **Display:** the emulator reconstructs the visible 240×280 area from SPI data. Two simulated short presses of BOOT must switch pages and return to the original screen.
+
+Set `ENVMON_SCREENSHOTS` to an existing empty directory to export `home.png` and `system.png`. To test the display alone, run `python3 -I tests/firmware.py FirmwareTest.test_display`. In Docker, add `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out` before the image name to export screenshots.
+
+### Changing pins
+
+The `signals` in [board.yaml](board.yaml) map directly to the [pin header](components/board/include/board_pins.h). Each signal name gets the prefix `ENVMON_` and `ioN` becomes `GPIO_NUM_N`. Commit both files together. If you change I²C, display CS/DC or button pins, also update the wiring in `SensorBus` and `Screen` in `tests/firmware.py`. See the [ESP32-C3 GPIO reference](https://lsun.net/posts/esp32-c3-gpio/) (in Chinese) for pin selection trade-offs.
+
+If you use `pinplan`, run these commands from the repository root to validate the wiring and generate the header:
+
+```sh
+pinplan validate board.yaml --chip esp32c3
+pinplan fw board.yaml -o components/board/include/board_pins.h
+pinplan scan board.yaml .
+```
+
+### Code layout
+
+`main/` starts the components. The rest of the code lives in `components/`:
+
+| Component | Responsibility |
+|---|---|
+| `board` | GPIO definitions for the sensors, display and button |
+| `sensors`, `readings` | I²C drivers and sampling task; output components get the latest readings from `readings` |
+| `ble_adv` | NimBLE advertising, broadcaster role only |
+| `wifi` | Saved networks, scanning, reconnection, setup hotspot and mDNS |
+| `devtime`, `history` | SNTP and browser clock sync, history storage and queries |
+| `comfort` | Season selection and comfort ranges |
+| `display` | ST7789 driver, home and system pages, button handling |
+| `webui` | HTTP API and web interface; `EMBED_FILES` embeds the HTML and digit font in the firmware |
+
+### Display fonts
+
+The header of each `.c` file in `components/display/fonts/` lists the `lv_font_conv` arguments. `--lv-font-name` and `--lv-fallback` require version 1.5.3 or later. The LVGL configuration in `sdkconfig.defaults` enables only label and image widgets.
+
+- Digits use Barlow Semi Condensed (weight 600 for large digits, 500 for small ones). Before conversion, run `pyftfeatfreeze -f tnum input.ttf output.ttf` to enable tabular figures so the clock doesn't shift when the seconds change.
+- Chinese characters use a 16 px subset of Noto Sans SC containing only the characters on screen. Generate static weights from the variable font with `fonttools varLib.instancer font.ttf wght=400` and `wght=500` respectively.
+
+## License
+
+The source code is available under the [MIT License](LICENSE). [Barlow Semi Condensed](components/webui/www/OFL-Barlow.txt), [Noto Sans SC](components/display/fonts/OFL-NotoSansSC.txt) and their subsets are licensed under SIL OFL 1.1. When distributing firmware, include the copyright and license notices required by the fonts and third-party components.
