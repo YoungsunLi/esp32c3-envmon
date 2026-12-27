@@ -23,4 +23,13 @@ jobs:
         with:
           persist-credentials: false
       - name: 构建默认固件并检查依赖锁文件
-        run: bash .github/build.sh idf.py build
+        run: bash .github/build.sh idf.py build merge-bin -o factory.bin
+      - name: 在 ESP32-C3 模拟器中测试固件
+        timeout-minutes: 2
+        run: |
+          archive=$(mktemp -d)/esp-emu.tar.gz
+          bin=$(mktemp -d)
+          curl -fsSL --retry 3 -o "$archive" https://github.com/espressif/esp-emulator/releases/download/v1.6.0/esp-emu-1.6.0-x86_64-unknown-linux-gnu.tar.gz
+          echo "702c6b3e10eeca2634c4a760cb7f03997a47cbf30c58fc155c95f7b610402dec  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$bin" --strip-components=1
+          PATH="$bin:$PATH" python3 -I tests/firmware.py
