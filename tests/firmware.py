@@ -187,14 +187,21 @@ class FirmwareTest(unittest.TestCase):
                     device.finish()
                 self.assertEqual(task.result(), [])
 
-    def test_display(self):
+    def reset_display(self, screen):
+        self.reset()
+        self.wait_for("status", ap=True)
+        return screen.capture()
+
+    @contextmanager
+    def display(self, sensors):
         screen = Screen()
         with self.sensor_bus(screen) as bus:
-            bus.devices = CO2["SCD30"] | TEMP_RH["SHT4x"][0]
+            bus.devices = sensors
             # 总线在启动后才接入，复位才能捕获屏幕初始化和首帧。
-            self.reset()
-            self.wait_for("status", ap=True)
-            home = screen.capture()
+            yield screen, self.reset_display(screen)
+
+    def test_display(self):
+        with self.display(CO2["SCD30"] | TEMP_RH["SHT4x"][0]) as (screen, home):
             screen.press()
             system = screen.capture()
             screen.press()
@@ -212,6 +219,17 @@ class FirmwareTest(unittest.TestCase):
             for name, image in (("home.png", home), ("system.png", system)):
                 with (Path(output) / name).open("xb") as file:
                     file.write(png(240, 280, image))
+
+    def test_display_language(self):
+        with self.display({}) as (screen, home):
+            self.assertEqual(self.api("settings")["screen"]["language"], "zh")
+            self.api("settings", '{"language":"en"}')
+            english = screen.capture()
+            self.assertNotEqual(english, home)
+            self.assertEqual(self.reset_display(screen), english)
+            self.assertEqual(self.api("settings")["screen"]["language"], "en")
+            self.api("settings", '{"language":"zh"}')
+            self.assertEqual(screen.capture(), home)
 
     def test_sensor_matrix(self):
         with self.sensor_bus() as bus:

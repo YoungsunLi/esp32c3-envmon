@@ -55,6 +55,10 @@ function apiError(text) {
   return pair ? t(...pair) : text;
 }
 
+function selectOption(key, value) {
+  document.querySelectorAll(`[data-${key}]`).forEach(b => b.setAttribute('aria-pressed', b.dataset[key] === value));
+}
+
 // 屏幕、夜间亮度和自动换季均按设备时区，不能跟随浏览器时区。
 const deviceDate = ms => new Date(ms + 8 * 3600000);
 function seasonAt(ms) {

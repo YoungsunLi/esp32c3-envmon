@@ -237,12 +237,12 @@ static esp_err_t send_settings(httpd_req_t *req)
         }
     }
     display_settings_t d = display_get();
-    char body[288];
+    char body[320];
     snprintf(body, sizeof body,
              "{\"scd30\":%s,\"scd4x\":%s,\"season\":\"%s\",\"screen\":{\"on\":%s,\"brightness\":%u,\"night_brightness\":%u,\"night_from\":%u,\"night_to\":%u,"
-             "\"flip\":%s,\"invert\":%s}}",
+             "\"flip\":%s,\"invert\":%s,\"language\":\"%s\"}}",
              scd30, scd4x, SEASONS[comfort_season()], d.on ? "true" : "false", d.brightness, d.night_brightness, d.night_from, d.night_to,
-             d.flip ? "true" : "false", d.invert ? "true" : "false");
+             d.flip ? "true" : "false", d.invert ? "true" : "false", d.english ? "en" : "zh");
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -262,7 +262,15 @@ static const char *parse_screen(cJSON *json, display_settings_t *d, bool *change
         size_t offset;
     } BOOLS[] = {{"on", offsetof(display_settings_t, on)}, {"flip", offsetof(display_settings_t, flip)}, {"invert", offsetof(display_settings_t, invert)}};
     static char reason[48];
-    *changed = false;
+    cJSON *language = cJSON_GetObjectItem(json, "language");
+    *changed = language != NULL;
+    if (language) {
+        const char *name = cJSON_GetStringValue(language);
+        d->english = name && strcmp(name, "en") == 0;
+        if (!name || (!d->english && strcmp(name, "zh") != 0)) {
+            return "language must be zh or en";
+        }
+    }
     for (size_t i = 0; i < sizeof NUMBERS / sizeof NUMBERS[0]; i++) {
         cJSON *v = cJSON_GetObjectItem(json, NUMBERS[i].key);
         if (v == NULL) {

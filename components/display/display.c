@@ -1,6 +1,8 @@
 #include "display.h"
 
 #include <assert.h>
+#include <stddef.h>
+#include <string.h>
 #include <time.h>
 
 #include "board_pins.h"
@@ -20,6 +22,8 @@
 #define H_RES 240
 #define V_RES 280
 #define BUF_LINES 40 // 双缓冲共 38 KB
+// 语言单独存，升级和回滚时都能读原长度的屏幕配置。
+#define SCREEN_BYTES offsetof(display_settings_t, english)
 
 static esp_lcd_panel_handle_t panel;
 static nvs_handle_t nvs;
@@ -57,7 +61,7 @@ static void apply_panel(void)
 
 static void on_tick(lv_timer_t *timer)
 {
-    ui_update();
+    ui_update(settings.english);
     apply_backlight(); // 夜间时段到点自动切
 }
 
@@ -91,11 +95,17 @@ static void on_button(lv_timer_t *timer)
 void display_start(void)
 {
     ESP_ERROR_CHECK(nvs_open("envmon", NVS_READWRITE, &nvs));
-    display_settings_t saved;
-    size_t len = sizeof saved;
-    if (nvs_get_blob(nvs, "screen", &saved, &len) == ESP_OK && len == sizeof saved && saved.brightness <= 100 &&
-        saved.night_brightness <= 100 && saved.night_from <= 23 && saved.night_to <= 23) { // 没存过、结构变了或值越界都用默认值
+    display_settings_t saved = {0};
+    size_t len = SCREEN_BYTES;
+    if (nvs_get_blob(nvs, "screen", &saved, &len) == ESP_OK && len == SCREEN_BYTES && saved.brightness <= 100 &&
+        saved.night_brightness <= 100 && saved.night_from <= 23 && saved.night_to <= 23) {
         settings = saved;
+    }
+    uint8_t english;
+    esp_err_t err = nvs_get_u8(nvs, "screen_en", &english);
+    if (err != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_ERROR_CHECK(err);
+        settings.english = english == 1;
     }
 
     ledc_timer_config_t timer = {.speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_8_BIT, .timer_num = LEDC_TIMER_0,
@@ -149,20 +159,32 @@ display_settings_t display_get(void)
     return s;
 }
 
+static esp_err_t commit_if_ok(esp_err_t err)
+{
+    return err == ESP_OK ? nvs_commit(nvs) : err;
+}
+
 esp_err_t display_set(display_settings_t s, bool set_power)
 {
     lvgl_port_lock(0);
     if (!set_power) {
         s.on = settings.on;
     }
-    esp_err_t err = nvs_set_blob(nvs, "screen", &s, sizeof s);
-    if (err == ESP_OK) {
-        err = nvs_commit(nvs);
+    // NVS 不支持跨键回滚，第二个键写入失败时第一个键也必须生效。
+    esp_err_t err = ESP_OK;
+    if (memcmp(&settings, &s, SCREEN_BYTES) != 0) {
+        err = commit_if_ok(nvs_set_blob(nvs, "screen", &s, SCREEN_BYTES));
+        if (err == ESP_OK) {
+            memcpy(&settings, &s, SCREEN_BYTES);
+            apply_panel();
+            apply_backlight();
+        }
     }
-    if (err == ESP_OK) {
-        settings = s;
-        apply_panel();
-        apply_backlight();
+    if (err == ESP_OK && settings.english != s.english) {
+        err = commit_if_ok(nvs_set_u8(nvs, "screen_en", s.english));
+        if (err == ESP_OK) {
+            settings.english = s.english;
+        }
     }
     lvgl_port_unlock();
     return err;
