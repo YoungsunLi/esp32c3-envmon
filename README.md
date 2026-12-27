@@ -179,7 +179,7 @@ docker run --rm --network none -v "$PWD:/project:ro" -w /project \
   python:3.12-slim python3 -I tests/firmware.py
 ```
 
-测试通过回环端口访问模拟器，核对虚拟 SHT4x 读数、CO₂ 缺测和配网后关闭热点，不需要开发板。
+测试通过回环端口访问模拟器，核对虚拟 SHT4x 读数、CO₂ 缺测和配网后关闭热点。OTA 测试把同一固件上传到另一分区，验证取得 IP 前复位会回滚、取得 IP 后复位保留新分区，不写入开发板。
 
 ### 修改引脚
 
