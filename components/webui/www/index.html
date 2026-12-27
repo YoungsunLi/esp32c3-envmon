@@ -98,6 +98,7 @@
   .chart .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--muted); }
 
   /* 设置类页面：细分隔线列表，标题和控件同一行，说明在下一行 */
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   .group { margin-bottom: 20px; }
   .group h2 { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; margin: 0 0 2px; }
   .row { padding: 12px 0; border-bottom: 1px solid var(--line); }
@@ -273,8 +274,8 @@
         <p class="desc"><span data-en="GB/T 18883-2022: summer 22–28 °C, 40–80%; winter 16–24 °C, 30–60%. Auto uses summer from May through October. Current: ">按 GB/T 18883-2022：夏季 22–28 °C、40–80%，冬季 16–24 °C、30–60%。自动时 5–10 月按夏季。当前：</span><span id="zonecap"></span></p>
       </div>
     </div>
-    <div class="group">
-      <h2 data-en="Display">屏幕</h2>
+    <fieldset class="group" id="screenSettings" aria-labelledby="screen-label" disabled>
+      <h2 id="screen-label" data-en="Display">屏幕</h2>
       <div class="row">
         <div class="main"><b id="language-label" data-en="Screen language">屏幕语言</b><div class="seg" role="group" aria-labelledby="language-label"><button data-language="zh" lang="zh-CN">简体中文</button><button data-language="en" lang="en">English</button></div></div>
       </div>
@@ -297,7 +298,7 @@
         <div class="main"><b id="invert-label" data-en="Invert colors">颜色反转</b><div class="ctl"><button class="switch" role="switch" aria-checked="true" id="invert" aria-labelledby="invert-label"></button></div></div>
         <p class="desc" data-en="Usually on for IPS panels. Toggle if black appears white.">IPS 屏通常要开；黑底发白就是反了。</p>
       </div>
-    </div>
+    </fieldset>
   </section>
 
   <section id="tab-firmware" hidden>
@@ -367,12 +368,12 @@
 (function () {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // ---- 标签页
+  const screenSettings = $('screenSettings');
   document.querySelectorAll('nav [role="tab"]').forEach((b) => {
     b.addEventListener('click', () => {
       document.querySelectorAll('nav [role="tab"]').forEach((x) => x.setAttribute('aria-selected', x === b));
       ['readings', 'settings', 'firmware', 'network'].forEach((t) => { $('tab-' + t).hidden = t !== b.dataset.tab; });
-      if (b.dataset.tab === 'settings') loadSettings();
+      if (b.dataset.tab === 'settings' && !loadingSettings) loadSettings();
       if (b.dataset.tab === 'network') loadWifi();
     });
   });
@@ -469,7 +470,9 @@
   let lastOk = 0;
   async function poll() {
     try { const r = await getJSON('/api/readings'); lastOk = Date.now(); render(r); } catch (e) { return; } // 断线由 tick 显示
-    if (!$('tab-settings').hidden && latest.co2_sensor && !calibration.model) loadSettings(true);
+    if ($('tab-settings').hidden || loadingSettings) return;
+    if (screenSettings.disabled) loadSettings();
+    else if (latest.co2_sensor && !calibration.model) loadSettings(true);
   }
   function tick() {
     if (!lastOk) return;
@@ -603,16 +606,13 @@
     if (latest) render(latest);
   }
   async function loadSettings(calibrationOnly = false) {
-    const revision = zoneRevision;
-    let s;
-    try { s = await getJSON('/api/settings'); } catch (e) { if (!calibrationOnly) toast(t('读取设置失败：', 'Could not load settings: ') + e.message); return; }
+    const revision = zoneRevision, s = await readSettings(calibrationOnly);
+    if (!s) return;
     showCalibration(s, latest?.co2_sensor);
     if (calibrationOnly) return;
-    ['on', 'flip', 'invert'].forEach((k) => $(k).setAttribute('aria-checked', s.screen[k]));
-    ['brightness', 'night_brightness'].forEach((k) => { $(k).value = s.screen[k]; $(k + 'v').textContent = s.screen[k] + '%'; });
-    ['night_from', 'night_to'].forEach((k) => { $(k).value = s.screen[k]; });
-    selectOption('language', s.screen.language);
+    showScreen(s.screen);
     setSeason(s.season);
+    screenSettings.disabled = false;
     if (s.timezone) await loadTimezones();
     if (savingZone || revision !== zoneRevision) return;
     if (!clock || confirmedZone !== s.timezone) updateClock(s.timezone);
@@ -788,7 +788,9 @@
     };
     xhr.send(f);
   });
-  drawZones(); poll(); loadStatus(); loadTrend(); loadExtremes(); loadSettings();
+  drawZones();
+  // 首屏还要下载字体，接口依次复用连接，避免同时建连超时。
+  poll().then(() => loadSettings()).then(loadStatus).then(loadTrend).then(loadExtremes);
   setInterval(poll, 1000); setInterval(tick, 500); setInterval(loadStatus, 30000); setInterval(loadTrend, 60000); setInterval(loadExtremes, 300000);
 })();
 </script>

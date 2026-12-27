@@ -92,6 +92,19 @@ async function readStatus() {
   } finally { syncing = false; }
 }
 
+// 首次读取已排在读数之后，提前进入设置页也不重复请求。
+let loadingSettings = true;
+async function readSettings(calibrationOnly) {
+  if (!calibrationOnly) loadingSettings = true;
+  try {
+    return await getJSON('/api/settings');
+  } catch (e) {
+    if (!calibrationOnly) toast(t('读取设置失败：', 'Could not load settings: ') + e.message);
+  } finally {
+    if (!calibrationOnly) loadingSettings = false;
+  }
+}
+
 const calibration = $('co2group').dataset;
 function showCalibration(s, model) {
   const c = s.scd30 ?? s.scd4x;
@@ -107,6 +120,17 @@ function showCalibration(s, model) {
 
 function selectOption(key, value) {
   document.querySelectorAll(`[data-${key}]`).forEach(b => b.setAttribute('aria-pressed', b.dataset[key] === value));
+}
+
+function showScreen(screen) {
+  for (const key of ['on', 'flip', 'invert']) $(key).setAttribute('aria-checked', screen[key]);
+  for (const key of ['brightness', 'night_brightness']) {
+    const value = screen[key];
+    $(key).value = value;
+    $(key + 'v').textContent = value + '%';
+  }
+  for (const key of ['night_from', 'night_to']) $(key).value = screen[key];
+  selectOption('language', screen.language);
 }
 
 const timezone = $('timezone');
