@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="380" viewBox="0 0 760 380">
+  <title>ESP32-C3 · I²C + SPI + BOOT</title>
+  <style>
+    svg { font: 600 18px 'Segoe UI', sans-serif; text-anchor: middle }
+    text { fill: #3c3c43 }
+    rect { fill: #fff }
+    .row, .chip { stroke: #dedee3; stroke-width: 1.5 }
+    .chip { fill: #f6f6f7; stroke-width: 2 }
+    .title { font-size: 21px; letter-spacing: 1px }
+    .tag { font-size: 16px }
+    .pin { fill: #16a34a }
+    .strap { fill: #d97706 }
+    .wire { stroke: #96969d; stroke-width: 2; fill: none }
+    .i2c rect { fill: #d5f5f0 }
+    .i2c text { fill: #0f766e }
+    .spi rect { fill: #e9edfc }
+    .spi text { fill: #3451b2 }
+    .speed rect { fill: #3451b2 }
+    .speed text { fill: #fff }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #dfdfe3 }
+      rect { fill: #1b1b1f }
+      .row, .chip { stroke: #414147 }
+      .chip { fill: #242428 }
+      .pin { fill: #4ade80 }
+      .strap { fill: #fbbf24 }
+      .i2c rect { fill: #183232 }
+      .i2c text { fill: #5eead4 }
+      .spi rect { fill: #282e45 }
+      .spi text { fill: #a8b1ff }
+      .speed rect { fill: #a8b1ff }
+      .speed text { fill: #1b1b1f }
+    }
+  </style>
+  <defs>
+    <rect id="row" class="row" width="318" height="44" rx="9"/>
+    <g id="bus"><path class="wire" d="M52 22H212"/><circle class="pin" cx="212" cy="22" r="6"/></g>
+    <g id="lcd"><use href="#row"/><path class="wire" d="M115 22H154"/><circle cx="22" cy="22" r="6"/></g>
+  </defs>
+  <rect width="760" height="380" rx="14"/>
+  <rect class="chip" x="346" y="16" width="68" height="348" rx="13"/>
+  <text class="title" transform="translate(373 190) rotate(90)">ESP32-C3</text>
+
+  <text class="title" x="113" y="43">I²C</text>
+  <g class="i2c tag"><rect x="148" y="20" width="104" height="32" rx="16"/><text x="200" y="42">100 kHz</text></g>
+  <text x="68" y="96">CO₂</text><text x="166" y="96">T / RH</text>
+  <g transform="translate(16 116)">
+    <use href="#row"/><use href="#bus"/><text x="264" y="28">GPIO3</text>
+    <g class="i2c"><rect x="17" y="6" width="70" height="32" rx="16"/><text x="52" y="28">SCL</text>
+      <rect x="115" y="6" width="70" height="32" rx="16"/><text x="150" y="28">SCL</text></g>
+  </g>
+  <g transform="translate(16 167)">
+    <use href="#row"/><use href="#bus"/><text x="264" y="28">GPIO4</text>
+    <g class="i2c"><rect x="17" y="6" width="70" height="32" rx="16"/><text x="52" y="28">SDA</text>
+      <rect x="115" y="6" width="70" height="32" rx="16"/><text x="150" y="28">SDA</text></g>
+  </g>
+  <text class="title" x="175" y="295">BOOT</text>
+  <g transform="translate(16 320)">
+    <use href="#row"/><text x="52" y="28">GND</text>
+    <path class="wire" d="M86 22H128L162 10M166 22H212"/>
+    <circle cx="128" cy="22" r="4" fill="#96969d"/><circle cx="166" cy="22" r="4" fill="#96969d"/>
+    <circle class="strap" cx="212" cy="22" r="6"/><text x="264" y="28">GPIO9</text>
+  </g>
+
+  <text class="title" x="526" y="43">ST7789 · SPI</text>
+  <g class="speed tag"><rect x="618" y="20" width="104" height="32" rx="16"/><text x="670" y="42">80 MHz</text></g>
+  <g transform="translate(426 65)">
+    <use href="#lcd" class="pin"/><text x="73" y="28">GPIO6</text><text x="186" y="28">SCL</text>
+    <g class="spi tag"><rect x="224" y="7" width="80" height="30" rx="15"/><text x="264" y="28">SCLK</text></g>
+  </g>
+  <g transform="translate(426 116)">
+    <use href="#lcd" class="pin"/><text x="73" y="28">GPIO7</text><text x="186" y="28">SDA</text>
+    <g class="spi tag"><rect x="224" y="7" width="80" height="30" rx="15"/><text x="264" y="28">MOSI</text></g>
+  </g>
+  <g transform="translate(426 167)"><use href="#lcd" class="pin"/><text x="73" y="28">GPIO10</text><text x="186" y="28">CS</text></g>
+  <g transform="translate(426 218)"><use href="#lcd" class="pin"/><text x="73" y="28">GPIO5</text><text x="186" y="28">DC</text></g>
+  <g transform="translate(426 269)">
+    <use href="#lcd" class="strap"/>
+    <text x="73" y="28">GPIO2</text><text x="186" y="28">RES</text>
+    <g class="spi tag"><rect x="224" y="7" width="80" height="30" rx="15"/><text x="264" y="28">RST</text></g>
+  </g>
+  <g transform="translate(426 320)">
+    <use href="#lcd" class="pin"/><text x="73" y="28">GPIO1</text><text x="186" y="28">BLK</text>
+    <g class="spi tag"><rect x="224" y="7" width="80" height="30" rx="15"/><text x="264" y="28">PWM</text></g>
+  </g>
+</svg>
