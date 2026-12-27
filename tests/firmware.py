@@ -267,6 +267,35 @@ class FirmwareTest(unittest.TestCase):
         self.api("time", str(MIDNIGHT - 4))
         self.wait_for("status", history_days=1)
 
+    def test_timezone(self):
+        zones = self.api("timezones")
+        self.assertEqual(self.api("settings")["timezone"], "UTC+08:00")
+        for zone in ("UTC+05:45", "America/New_York"):
+            self.assertIn(zone, zones)
+        self.api("settings", '{"timezone":"UTC+05:45"}')
+        self.reset()
+        self.wait_for("status", timezone="UTC+05:45", utc_offset_min=345)
+        for invalid in ("UTC+15:00", "UTC\0:15", None):
+            self.api("settings", json.dumps({"timezone": invalid, "season": "summer"}), status=400)
+        self.api("settings", r'{"timezone":"UTC\u00xx","season":"summer"}', status=400)
+        settings = self.api("settings")
+        self.assertEqual((settings["timezone"], settings["season"]), ("UTC+05:45", "auto"))
+
+        # 以 IANA 切换时刻为准，避免与固件共用周日换算逻辑。
+        for zone, transition, before, after in (
+            ("America/New_York", 1772953200, -300, -240),
+            ("America/New_York", 1793512800, -240, -300),
+            ("Europe/Berlin", 1792890000, 120, 60),
+            ("Australia/Adelaide", 1791045000, 570, 630),
+            ("Pacific/Auckland", 1790431200, 720, 780),
+        ):
+            self.api("settings", json.dumps({"timezone": zone}))
+            for timestamp, minutes in ((transition - 300, before), (transition, after)):
+                self.api("time", str(timestamp))
+                status = self.api("status")
+                self.assertEqual(status["utc_offset_min"], minutes, zone)
+                self.assertLess(abs(status["time"] - timestamp), 10)
+
     def test_history_across_midnight_and_reset(self):
         with self.sensor_bus() as bus:
             self.record_before_midnight(bus)
@@ -277,6 +306,8 @@ class FirmwareTest(unittest.TestCase):
             self.wait_for("status", history_days=2)
 
         hour = self.api("history?range=1h")
+        self.api("settings", '{"timezone":"UTC-05:00"}')
+        self.assertEqual(self.api("history?range=1h"), hour)
         day = self.api("history?range=1d")
         self.assertEqual(hour["temp"][-3:], [20, 25, None])
         self.assertEqual(hour["co2"][-3:], [800, None, None])

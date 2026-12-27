@@ -2,6 +2,7 @@
 
 #include <time.h>
 
+#include "devtime.h"
 #include "nvs.h"
 
 static const comfort_zone_t SUMMER = {22, 28, 40, 80}, WINTER = {16, 24, 30, 60};
@@ -46,9 +47,7 @@ comfort_zone_t comfort_zone(void)
 {
     season_t s = comfort_season();
     if (s == SEASON_AUTO) {
-        time_t now = time(NULL);
-        struct tm tm;
-        int month = localtime_r(&now, &tm)->tm_mon + 1;
+        int month = devtime_local(time(NULL)).tm_mon + 1;
         s = month >= 5 && month <= 10 ? SEASON_SUMMER : SEASON_WINTER;
     }
     return s == SEASON_SUMMER ? SUMMER : WINTER;

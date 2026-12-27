@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "board_pins.h"
+#include "devtime.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
@@ -37,9 +38,7 @@ static bool is_night(void)
     if (now < 1700000000 || settings.night_from == settings.night_to) { // 没对上时间不知道几点
         return false;
     }
-    struct tm tm;
-    localtime_r(&now, &tm);
-    int h = tm.tm_hour, from = settings.night_from, to = settings.night_to;
+    int h = devtime_local(now).tm_hour, from = settings.night_from, to = settings.night_to;
     return from < to ? h >= from && h < to : h >= from || h < to;
 }
 
