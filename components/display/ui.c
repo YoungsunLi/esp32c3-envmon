@@ -454,8 +454,7 @@ void ui_update(bool use_english)
     }
     time_t now = time(NULL);
     if (now > 1700000000) {
-        struct tm tm;
-        localtime_r(&now, &tm);
+        struct tm tm = devtime_local(now);
         char buf[8];
         strftime(buf, sizeof buf, "%H:%M", &tm);
         lv_label_set_text(clock_time, buf);

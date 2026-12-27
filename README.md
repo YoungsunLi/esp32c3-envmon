@@ -83,7 +83,9 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 **屏幕**：首页显示时钟、CO₂ 和温湿度，系统页显示网络、版本、运行时间、空闲内存、历史天数和对时来源。短按 BOOT 键翻页，长按 0.5 秒熄屏，再按点亮。网页「设置 → 屏幕」可切换屏幕语言（默认简体中文，独立于网页），也可控制亮屏、日夜亮度、180° 旋转和颜色反转（默认开启）。
 
-**网页**：「读数」页显示露点、近 24 小时极值和历史趋势。设备通过 SNTP（`ntp.aliyun.com`、`cn.pool.ntp.org`）对时，无法访问外网时可由浏览器校时。屏幕、网页和夜间亮度均按东八区（UTC+8）计时，与语言无关。对时后，每分钟的平均值写入 `storage` 分区的 littlefs，每个样本 10 字节，每天按 UTC 零点分文件，最多保留 50 个日文件。
+**网页**：「读数」页显示露点、近 24 小时极值和历史趋势。设备通过 SNTP（`ntp.aliyun.com`、`cn.pool.ntp.org`）对时，无法访问外网时可由浏览器校时。对时后，每分钟的平均值写入 `storage` 分区的 littlefs，每个样本 10 字节，每天按 UTC 零点分文件，最多保留 50 个日文件。
+
+**时区**：在「设置 → 设备时区」选择城市或固定 UTC 偏移，默认 `UTC+08:00`。城市按固件内置规则自动切换夏令时，法规变化后可能需要更新固件。固定偏移全年不变。屏幕时钟、网页趋势、夜间亮度和自动换季都按设备当地时间计算，与浏览器时区和语言无关。切换时区不会改写历史记录。
 
 **蓝牙**：设备名默认为 `envmon`，每秒发送一次不可连接的 [BTHome v2](https://bthome.io/format/) 明文广播，缺失的读数不发送。可使用 Home Assistant 的 BTHome 集成接收。
 
@@ -107,22 +109,25 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 {"t0":1757116800,"step":288.0,"co2":[851,…],"temp":[27.84,…],"rh":[60.8,…]}
 ```
 
-`GET /api/status` 返回设备名、版本、编译时间、运行分区、运行秒数、空闲堆、已存历史天数、设备时间与来源（`sntp` / `browser` / `null`）、SSID、IP、RSSI（未连接时三项为 `null`）、热点状态（`ap`）。
+`GET /api/status` 返回设备名、版本、编译时间、运行分区、运行秒数、空闲堆、已存历史天数、设备时间与来源（`sntp` / `browser` / `null`）、时区（`timezone`）、当前相对 UTC 的偏移分钟数（`utc_offset_min`，东为正）、SSID、IP、RSSI（未连接时三项为 `null`）、热点状态（`ap`）。
 
 `POST /api/time` 请求体为 Unix 秒数，用于浏览器校时。
 
 ### 设置与传感器
 
-`GET /api/settings` 返回 CO₂ 模块设置、季节和屏幕设置。`scd30`、`scd4x` 只返回当前使用的模块，未使用的为 `null`。SCD40/41 的设置在接入或修改时读取，查看网页不会中断测量。
+`GET /api/timezones` 返回支持的时区名称数组。
+
+`GET /api/settings` 返回 CO₂ 模块设置、季节、时区和屏幕设置。`scd30`、`scd4x` 只返回当前使用的模块，未使用的为 `null`。SCD40/41 的设置在接入或修改时读取，查看网页不会中断测量。
 
 ```json
-{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh"}}
+{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","timezone":"UTC+08:00","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh"}}
 ```
 
 `POST /api/settings` 接受**扁平** JSON，例如 `{"brightness":60,"asc":true}`。一次写入多项设置时，即使请求失败，也可能已有部分生效，重试前请用 `GET /api/settings` 核对。字段均可选：
 
 - `asc`（布尔）、`altitude_m`（整数，SCD30 为 0–5000 米，SCD40/41 为 0–3000 米）：保存在传感器中。用 `co2_sensor` 指定型号，例如 `{"co2_sensor":"SCD41","altitude_m":120}`；省略型号只能写 SCD30。SCD40/41 仅在值变化时写 EEPROM，写入后重启测量，约 5 秒后恢复读数。
-- `season`（`auto` / `summer` / `winter`）：设置温湿度舒适区。
+- `timezone`：使用 `GET /api/timezones` 列出的名称，例如 `{"timezone":"America/New_York"}` 或 `{"timezone":"UTC+05:45"}`。其他值返回 400。设置保存在设备 NVS 中。
+- `season`（`auto` / `summer` / `winter`）：设置温湿度舒适区。自动模式下 5–10 月按夏季，其他月份按冬季。
 - `language`（`zh` / `en`）：屏幕语言，例如 `{"language":"en"}` 切换为英文。
 - `on`、`flip`、`invert`（布尔），`brightness`、`night_brightness`（0–100），`night_from`、`night_to`（整点 0–23）：屏幕设置立即生效。夜间时段可跨午夜，起止相同则不启用。季节和屏幕设置存入设备 NVS。
 
@@ -186,7 +191,7 @@ docker run --rm --network none -v "$PWD:/project:ro" -w /project \
 测试通过回环端口访问模拟器，不写入开发板：
 
 - 传感器：用虚拟 I²C 固定样本核对 15 种组合的识别、读数和温湿度来源，另测热插拔、CRC 错误恢复、SCD30 校准指令和 SCD40/41 提前校准返回 409。
-- 历史：核对跨日重启后保留的分钟记录、聚合时跳过缺测值，以及写入第 51 天时淘汰最早一天。
+- 时间与历史：核对时区保存、无效设置和夏令时切换，验证跨日重启后保留的分钟记录、聚合时跳过缺测值，以及写入第 51 天时淘汰最早一天。
 - 配网和 OTA：核对配网后关闭热点。将同一固件上传到另一分区，验证取得 IP 前复位会回滚、取得 IP 后复位保留新分区。
 - 屏幕：从 SPI 数据还原 240×280 可见区，模拟两次 BOOT 短按，检查翻页后能回到原画面。切换语言后核对画面变化及重启后保留的语言。
 
@@ -214,7 +219,7 @@ pinplan scan board.yaml .
 | `sensors`、`readings` | I²C 驱动与采样任务写入最新读数，输出组件从 `readings` 读取 |
 | `ble_adv` | NimBLE 广播，仅启用 broadcaster 角色 |
 | `wifi` | 网络存储、扫描、重连、配网热点和 mDNS |
-| `devtime`、`history` | SNTP 和浏览器校时、历史样本存储与查询 |
+| `devtime`、`history` | SNTP 和浏览器校时、时区换算、历史样本存储与查询 |
 | `comfort` | 季节设置和舒适区计算 |
 | `display` | ST7789 驱动、读数页、系统页和按键控制 |
 | `webui` | HTTP 接口和网页。CMake 将 `lang.js` 内联到 HTML，再用 `EMBED_FILES` 将网页和数字字体嵌入固件 |

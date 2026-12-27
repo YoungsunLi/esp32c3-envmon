@@ -40,7 +40,7 @@
   nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
   nav button { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 12px; font: inherit; font-size: 14px; color: var(--muted); cursor: pointer; }
   nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* 读数卡 */
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -108,7 +108,7 @@
   .row .desc { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
   .row .ctl, .net .ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
   #co2group:not([data-model]) .row { display: none; }
-  input[type="number"], input[type="text"], input[type="password"] { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; }
+  select, input[type="number"], input[type="text"], input[type="password"] { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; }
   input[type="number"] { font-family: var(--num); width: 76px; font-variant-numeric: tabular-nums; }
   input[type="text"], input[type="password"] { flex: 1; min-width: 0; max-width: 220px; }
   .unit-in { font-size: 13px; color: var(--muted); }
@@ -261,6 +261,12 @@
       </div>
     </div>
     <div class="group">
+      <div class="row">
+        <div class="main"><b id="tz-label" data-en="Device time zone">设备时区</b><select id="timezone" aria-labelledby="tz-label" disabled></select></div>
+        <p class="desc" data-en="Choose a city to follow local daylight saving rules, or a fixed UTC offset.">选择城市可按当地规则切换夏令时；选择固定 UTC 偏移则全年不变。</p>
+      </div>
+    </div>
+    <div class="group">
       <h2 data-en="Comfort ranges">舒适区</h2>
       <div class="row">
         <div class="main"><b id="season-label" data-en="Season">季节</b><div class="ctl"><div class="seg" role="group" aria-labelledby="season-label" id="seasons"><button aria-pressed="true" data-season="auto" data-en="Auto">自动</button><button aria-pressed="false" data-season="summer" data-en="Summer">夏季</button><button aria-pressed="false" data-season="winter" data-en="Winter">冬季</button></div></div></div>
@@ -281,7 +287,7 @@
       </div>
       <div class="row">
         <div class="main"><b id="night-label" data-en="Night brightness">夜间亮度</b><div class="ctl"><input type="range" id="night_brightness" min="0" max="100" step="5" aria-labelledby="night-label"><span class="unit-in num pct" id="night_brightnessv"></span></div></div>
-        <p class="desc"><span data-en="From">从</span> <input type="number" class="hour num" id="night_from" min="0" max="23" aria-label="夜间开始" data-label="Night starts"> <span data-en="to">时到</span> <input type="number" class="hour num" id="night_to" min="0" max="23" aria-label="夜间结束" data-label="Night ends"> <span data-en="(UTC+8, 24-hour clock). Can span midnight. Set equal hours to disable.">时（东八区），可跨午夜。起止相同则不启用。</span></p>
+        <p class="desc"><span data-en="From">从</span> <input type="number" class="hour num" id="night_from" min="0" max="23" aria-label="夜间开始" data-label="Night starts"> <span data-en="to">时到</span> <input type="number" class="hour num" id="night_to" min="0" max="23" aria-label="夜间结束" data-label="Night ends"> <span data-en="(device time, 24-hour clock). Can span midnight. Set equal hours to disable.">时（设备当地时间），可跨午夜。起止相同则不启用。</span></p>
       </div>
       <div class="row">
         <div class="main"><b id="flip-label" data-en="Rotate 180°">旋转 180°</b><div class="ctl"><button class="switch" role="switch" aria-checked="false" id="flip" aria-labelledby="flip-label"></button></div></div>
@@ -361,21 +367,6 @@
 (function () {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // ---- 请求：读 2 秒超时、写 10 秒，非 2xx 抛出服务端给的原因
-  async function request(url, body) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), body === undefined ? 2000 : 10000);
-    try {
-      const r = await fetch(url, { method: body === undefined ? 'GET' : 'POST', body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)), cache: 'no-store', signal: ctl.signal });
-      const text = await r.text();
-      if (!r.ok) throw new Error(apiError(text || r.statusText));
-      return text;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  const getJSON = async (url) => JSON.parse(await request(url));
-
   // ---- 标签页
   document.querySelectorAll('nav [role="tab"]').forEach((b) => {
     b.addEventListener('click', () => {
@@ -401,7 +392,7 @@
   // ---- 档位：二氧化碳单边，温湿度双边舒适区（GB/T 18883-2022，分季节）；正常状态一律白色
   const C = { ok: 'var(--ink)', fair: 'var(--fair)', high: 'var(--high)', bad: 'var(--bad)', muted: 'var(--muted)' };
   const ZONES = { summer: { t: [22, 28], h: [40, 80] }, winter: { t: [16, 24], h: [30, 60] } };
-  let season = 'auto', autoSeason = seasonAt(Date.now());
+  let season = 'auto', autoSeason = seasonAt(new Date());
   const zone = () => ZONES[season === 'auto' ? autoSeason : season];
   function co2State(v) {
     if (v < 800) return [t('良好', 'Good'), C.ok];
@@ -441,7 +432,6 @@
     tile.style.setProperty('--band', state[1]);
     stateEl.textContent = state[0];
   }
-  const calibration = $('co2group').dataset;
   let latest = null;
   function render(r) {
     latest = r;
@@ -490,26 +480,25 @@
   }
 
   // ---- 状态：头部地址、固件页、网络页、对时
-  let syncing = false;
-  async function loadStatus() {
-    let s;
-    try { s = await getJSON('/api/status'); } catch (e) { return; }
-    if (s.time_source == null && !syncing) {
-      syncing = true;
-      const time = Math.floor(Date.now() / 1000);
-      try {
-        await request('/api/time', String(time));
-        s = {...s, time, time_source: 'browser'};
-        s = await getJSON('/api/status');
-      } catch (e) {
-        const msg = s.time_source ? t('已校时，刷新状态失败：', 'Clock set. Could not refresh status: ') : t('校时失败：', 'Clock sync failed: ');
-        toast(msg + e.message);
-      } finally { syncing = false; }
+  let device, zoneRevision = 0, savingZone = false;
+  function updateClock(name, offset) {
+    if (setClock(name)) {
+      drawTimeAxis(shown, range);
+      if (wifi) showNetworks(wifi);
     }
+    const date = device?.time_source ? localDate(device.time, offset) : localDate(Date.now() / 1000);
+    if (device) showDeviceTime(device, date);
+    const next = seasonAt(date);
+    if (autoSeason === next) return;
+    autoSeason = next;
+    if (season === 'auto') setSeason(season);
+  }
+  async function loadStatus() {
+    const revision = zoneRevision, s = await readStatus();
+    if (!s) return;
+    device = s;
     showStatus(s);
-    const previous = zone();
-    if (s.time_source) autoSeason = seasonAt(s.time * 1000);
-    if (zone() !== previous) setSeason(season);
+    if (!savingZone && revision === zoneRevision) updateClock(s.timezone, s.utc_offset_min);
     return s;
   }
 
@@ -527,12 +516,11 @@
 
   // ---- 趋势
   let range = '1h', shown = [];
-  const xLabel = ms => range === '1h' || range === '1d' ? fmtTime(ms / 1000).slice(11, 16) : fmtDay(ms / 1000);
   async function loadTrend() {
     let h;
     try { h = await getJSON('/api/history?range=' + range); } catch (e) { return; }
     shown = h.co2.map((v, i) => ({ t: (h.t0 + i * h.step) * 1000, co2: v, temp: h.temp[i], rh: h.rh[i] }));
-    document.querySelectorAll('.chart').forEach((c) => {
+    charts.forEach((c) => {
       const key = c.dataset.key, fmt = key === 'co2' ? (v) => Math.round(v) : (v) => v.toFixed(1);
       const vs = shown.map((p) => p[key]), have = vs.filter((v) => v != null);
       c.querySelector('.empty').hidden = have.length > 0;
@@ -567,14 +555,11 @@
       c.querySelector('.ylab').innerHTML = ticks.map((v) => '<span style="top:' + (yOf(v) / h2 * 100).toFixed(2) + '%">' + fmtTick(v) + '</span>').join('');
       c.querySelector('.cap b').textContent = fmt(vs[last]);
       c.querySelector('.range').textContent = t('最低 ', 'Min ') + fmt(lo) + t(' · 最高 ', ' · Max ') + fmt(hi);
-      const xn = 4, xs = [];
-      for (let i = 0; i <= xn; i++) xs.push(xLabel(shown[Math.round(i / xn * (n - 1))].t));
-      c.querySelector('.x').innerHTML = xs.map((s) => '<span>' + s + '</span>').join('');
     });
+    drawTimeAxis(shown, range);
   }
 
   // 光标：三张图共用时间轴，在任一张上移动都同步显示
-  const charts = document.querySelectorAll('.chart');
   const units = { co2: 'ppm', temp: '°C', rh: '%RH' };
   const tipTime = ms => fmtTime(ms / 1000).slice(5, 16);
   function hover(clientX, svg) {
@@ -618,25 +603,28 @@
     if (latest) render(latest);
   }
   async function loadSettings(calibrationOnly = false) {
+    const revision = zoneRevision;
     let s;
     try { s = await getJSON('/api/settings'); } catch (e) { if (!calibrationOnly) toast(t('读取设置失败：', 'Could not load settings: ') + e.message); return; }
-    const c = s.scd30 ?? s.scd4x;
-    if (c && c.model === latest?.co2_sensor) {
-      calibration.model = c.model;
-      $('asc').setAttribute('aria-checked', c.asc); $('alt').max = s.scd30 ? 5000 : 3000; $('alt').value = c.altitude_m;
-      $('ascDesc').textContent = s.scd30
-        ? t('开启后需连续通电 7 天、每天至少 1 小时接触室外空气。', 'Keep powered for 7 days with at least 1 hour of outdoor air each day.')
-        : t('默认每周需接触约 400 ppm 的新鲜空气至少 3 分钟，每次连续运行至少 4 小时。修改设置会重启测量。', 'By default, expose to fresh air (about 400 ppm) for at least 3 minutes weekly. Run for at least 4 hours at a time. Changing settings restarts measurement.');
-    } else delete calibration.model;
+    showCalibration(s, latest?.co2_sensor);
     if (calibrationOnly) return;
     ['on', 'flip', 'invert'].forEach((k) => $(k).setAttribute('aria-checked', s.screen[k]));
     ['brightness', 'night_brightness'].forEach((k) => { $(k).value = s.screen[k]; $(k + 'v').textContent = s.screen[k] + '%'; });
     ['night_from', 'night_to'].forEach((k) => { $(k).value = s.screen[k]; });
     selectOption('language', s.screen.language);
     setSeason(s.season);
+    if (s.timezone) await loadTimezones();
+    if (savingZone || revision !== zoneRevision) return;
+    if (!clock || confirmedZone !== s.timezone) updateClock(s.timezone);
+    else showTimezone(s.timezone);
   }
   async function saveSettings(patch, done) {
-    try { const s = JSON.parse(await request('/api/settings', patch)); toast(done); return s; } catch (e) { toast(t('保存失败：', 'Could not save: ') + e.message); loadSettings(); }
+    try {
+      const s = JSON.parse(await request('/api/settings', patch));
+      if (patch.timezone && !s.timezone) throw new Error(t('当前固件不支持时区设置', 'Firmware does not support time zones'));
+      toast(done);
+      return s;
+    } catch (e) { toast(t('保存失败：', 'Could not save: ') + e.message); loadSettings(); }
   }
   document.querySelectorAll('[data-season], [data-language]').forEach(b => b.addEventListener('click', async () => {
     const {season, language} = b.dataset;
@@ -644,6 +632,16 @@
     if (s && language) selectOption('language', s.screen.language);
     if (s && season) setSeason(s.season);
   }));
+  timezone.onchange = async () => {
+    savingZone = timezone.disabled = true;
+    const s = await saveSettings({timezone: timezone.value}, t('时区已保存', 'Time zone saved'));
+    savingZone = false;
+    if (!s) return showTimezone(confirmedZone);
+    // 保存前发出的读取可能更晚返回，不能用旧时区覆盖已确认的选择。
+    zoneRevision++;
+    updateClock(s.timezone);
+    await loadStatus();
+  };
   $('asc').addEventListener('click', async () => {
     const on = $('asc').getAttribute('aria-checked') !== 'true';
     const s = await saveSettings({ co2_sensor: calibration.model, asc: on }, on ? t('自动校准已开启', 'Auto calibration on') : t('自动校准已关闭', 'Auto calibration off'));
@@ -790,8 +788,7 @@
     };
     xhr.send(f);
   });
-  drawZones();
-  poll(); loadStatus(); loadTrend(); loadExtremes(); loadSettings();
+  drawZones(); poll(); loadStatus(); loadTrend(); loadExtremes(); loadSettings();
   setInterval(poll, 1000); setInterval(tick, 500); setInterval(loadStatus, 30000); setInterval(loadTrend, 60000); setInterval(loadExtremes, 300000);
 })();
 </script>

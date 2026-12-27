@@ -49,24 +49,153 @@ const errors = [
   ['网络名称须为 1–32 字节', 'ssid must be 1~32 bytes'],
   ['密码须为空或 8–63 字节', 'password must be empty or 8~63 bytes'],
   ['上传中断，文件不完整', 'body truncated'],
+  ['不支持该时区', 'unknown time zone'],
 ];
 function apiError(text) {
   const pair = errors.find(row => row.includes(text));
   return pair ? t(...pair) : text;
 }
 
+async function request(url, body) {
+  const post = body !== undefined, ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), post ? 10000 : 2000);
+  try {
+    const r = await fetch(url, {
+      method: post ? 'POST' : 'GET', cache: 'no-store', signal: ctl.signal,
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+    const text = await r.text();
+    if (!r.ok) throw new Error(apiError(text || r.statusText));
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const getJSON = async url => JSON.parse(await request(url));
+
+let syncing = false;
+async function readStatus() {
+  let s;
+  try { s = await getJSON('/api/status'); } catch (e) { return; }
+  if (s.time_source != null || syncing) return s;
+  syncing = true;
+  const time = Math.floor(Date.now() / 1000);
+  try {
+    await request('/api/time', String(time));
+    // 校时前的 UTC 偏移可能属于另一个夏令时区间。
+    s = {...s, time, time_source: 'browser', utc_offset_min: undefined};
+    return await getJSON('/api/status');
+  } catch (e) {
+    const msg = s.time_source ? t('已校时，刷新状态失败：', 'Clock set. Could not refresh status: ') : t('校时失败：', 'Clock sync failed: ');
+    toast(msg + e.message);
+    return s;
+  } finally { syncing = false; }
+}
+
+const calibration = $('co2group').dataset;
+function showCalibration(s, model) {
+  const c = s.scd30 ?? s.scd4x;
+  if (!c || c.model !== model) { delete calibration.model; return; }
+  calibration.model = c.model;
+  $('asc').setAttribute('aria-checked', c.asc);
+  $('alt').max = s.scd30 ? 5000 : 3000;
+  $('alt').value = c.altitude_m;
+  $('ascDesc').textContent = s.scd30
+    ? t('开启后需连续通电 7 天、每天至少 1 小时接触室外空气。', 'Keep powered for 7 days with at least 1 hour of outdoor air each day.')
+    : t('默认每周需接触约 400 ppm 的新鲜空气至少 3 分钟，每次连续运行至少 4 小时。修改设置会重启测量。', 'By default, expose to fresh air (about 400 ppm) for at least 3 minutes weekly. Run for at least 4 hours at a time. Changing settings restarts measurement.');
+}
+
 function selectOption(key, value) {
   document.querySelectorAll(`[data-${key}]`).forEach(b => b.setAttribute('aria-pressed', b.dataset[key] === value));
 }
 
-// 屏幕、夜间亮度和自动换季均按设备时区，不能跟随浏览器时区。
-const deviceDate = ms => new Date(ms + 8 * 3600000);
-function seasonAt(ms) {
-  const month = deviceDate(ms).getUTCMonth() + 1;
-  return month >= 5 && month <= 10 ? 'summer' : 'winter';
+const timezone = $('timezone');
+const cities = {
+  Anchorage: '安克雷奇', Los_Angeles: '洛杉矶', Denver: '丹佛', Chicago: '芝加哥', New_York: '纽约', Toronto: '多伦多',
+  Halifax: '哈利法克斯', St_Johns: '圣约翰斯', London: '伦敦', Paris: '巴黎', Berlin: '柏林', Helsinki: '赫尔辛基',
+  Kolkata: '加尔各答', Kathmandu: '加德满都', Shanghai: '上海', Singapore: '新加坡', Tokyo: '东京',
+  Adelaide: '阿德莱德', Sydney: '悉尼', Auckland: '奥克兰',
+};
+
+let zoneList;
+function loadTimezones() {
+  if (!zoneList) {
+    zoneList = getJSON('/api/timezones').then(listTimezones, e => {
+      zoneList = null;
+      toast(t('读取时区失败：', 'Could not load time zones: ') + e.message);
+    });
+  }
+  return zoneList;
 }
-const fmtTime = sec => deviceDate(sec * 1000).toISOString().slice(0, 19).replace('T', ' ');
-const fmtDay = sec => deviceDate(sec * 1000).toISOString().slice(5, 10);
+
+function listTimezones(names) {
+  const fixed = document.createElement('optgroup'), regional = document.createElement('optgroup');
+  fixed.label = t('固定偏移', 'Fixed offset');
+  regional.label = t('城市', 'City');
+  for (const name of names) {
+    const city = name.split('/')[1];
+    if (city) regional.append(new Option(t(cities[city], city.replace(/_/g, ' ')), name));
+    else fixed.append(new Option(name, name));
+  }
+  timezone.replaceChildren(regional, fixed);
+}
+
+let clock, confirmedZone;
+function showTimezone(zone) {
+  confirmedZone = zone;
+  // OTA 回旧固件后，状态里没有时区，设备固定使用东八区。
+  const name = zone ?? 'UTC+08:00';
+  timezone.value = name;
+  timezone.disabled = !zone || !timezone.options.length;
+  return name;
+}
+
+function setClock(zone) {
+  const name = showTimezone(zone);
+  if (clock?.name === name) return false;
+  if (name.includes('/')) {
+    const city = new Intl.DateTimeFormat('en-GB', {
+      timeZone: name, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    });
+    clock = {name, city};
+  } else {
+    const [h, m] = name.slice(4).split(':').map(Number);
+    clock = {name, offset: name === 'UTC' ? 0 : (name[3] === '-' ? -1 : 1) * (h * 60 + m)};
+  }
+  return true;
+}
+
+// 设备现时优先用固件的偏移；历史样本和刚切换的时区按各自时间换算。
+function localDate(sec, offset) {
+  if (offset != null || !clock.city) return new Date((sec + (offset ?? clock.offset) * 60) * 1000);
+  const p = {};
+  for (const {type, value} of clock.city.formatToParts(sec * 1000)) p[type] = value;
+  return new Date(Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second));
+}
+const dateText = date => date.toISOString().slice(0, 19).replace('T', ' ');
+const fmtTime = sec => clock ? dateText(localDate(sec)) : '';
+const fmtDay = sec => fmtTime(sec).slice(5, 10);
+const charts = document.querySelectorAll('.chart');
+function drawTimeAxis(points, range) {
+  if (!points.length || !clock) return;
+  const labels = [];
+  for (let i = 0; i <= 4; i++) {
+    const sec = points[Math.round(i / 4 * (points.length - 1))].t / 1000;
+    const label = range === '1h' || range === '1d' ? fmtTime(sec).slice(11, 16) : fmtDay(sec);
+    labels.push(`<span>${label}</span>`);
+  }
+  const html = labels.join('');
+  charts.forEach(chart => {
+    chart.classList.remove('hover');
+    if (chart._xy) chart.querySelector('.x').innerHTML = html;
+  });
+}
+function utcLabel(minutes) {
+  const abs = Math.abs(minutes);
+  const hhmm = [Math.floor(abs / 60), abs % 60].map(v => String(v).padStart(2, '0')).join(':');
+  return minutes === 0 ? 'UTC' : 'UTC' + (minutes < 0 ? '-' : '+') + hhmm;
+}
 function fmtUptime(s) {
   const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
   return (d ? d + t(' 天 ', 'd ') : '') + (d || h ? h + t(' 小时 ', 'h ') : '') + m + t(' 分', 'm');
@@ -80,15 +209,26 @@ function showStatus(s) {
   $('version').textContent = s.version;
   $('built').textContent = s.built;
   $('partition').textContent = s.partition;
-  const source = s.time_source === 'sntp' ? 'SNTP' : t('浏览器校时', 'Browser');
-  $('devtime').textContent = s.time_source ? `${fmtTime(s.time)} UTC+8 · ${source}` : t('未对时', 'Not synced');
-  $('nosync').hidden = s.time_source != null;
   $('uptime').textContent = fmtUptime(s.uptime_s);
   $('heap').textContent = Math.round(s.free_heap / 1024) + ' KB';
   $('hist').textContent = `${s.history_days} / ${s.history_max_days} ` + t('天', 'days');
   $('ssid').textContent = s.ssid || (s.ap ? t('未连接，热点已开启', 'Offline · Hotspot on') : t('未连接', 'Offline'));
   const signal = s.rssi > -60 ? t('良好', 'Good') : s.rssi > -70 ? t('一般', 'Fair') : t('弱', 'Weak');
   $('rssi').textContent = s.rssi == null ? '—' : `${s.rssi} dBm · ${signal}`;
+}
+
+function showDeviceTime(s, date) {
+  const el = $('devtime');
+  $('nosync').hidden = s.time_source != null;
+  if (!s.time_source) { el.textContent = t('未对时', 'Not synced'); return; }
+  const source = s.time_source === 'sntp' ? 'SNTP' : t('浏览器校时', 'Browser');
+  const offset = utcLabel((date.getTime() / 1000 - s.time) / 60);
+  el.textContent = `${dateText(date)} ${offset} · ${source}`;
+}
+
+function seasonAt(date) {
+  const month = date.getUTCMonth() + 1;
+  return month >= 5 && month <= 10 ? 'summer' : 'winter';
 }
 
 const esc = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));

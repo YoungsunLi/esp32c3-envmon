@@ -89,14 +89,34 @@ static int read_body(httpd_req_t *req, char *buf, size_t cap)
     return got;
 }
 
+// cJSON 用 NUL 结束字符串，非法的 Unicode 转义也可能解成 NUL 并截断字段名或值。
+static bool invalid_json_string(const char *s, size_t len)
+{
+    if (memchr(s, '\0', len)) {
+        return true;
+    }
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] != '\\' || s[++i] != 'u') {
+            continue;
+        }
+        const char *hex = s + i + 1;
+        if (strspn(hex, "0123456789abcdefABCDEF") < 4 || memcmp(hex, "0000", 4) == 0) {
+            return true;
+        }
+        i += 4;
+    }
+    return false;
+}
+
 // 读请求体并解析 JSON；失败时已回复 400，返回 NULL
 static cJSON *parse_body(httpd_req_t *req, char *buf, size_t cap)
 {
-    if (read_body(req, buf, cap) < 0) {
+    int len = read_body(req, buf, cap);
+    if (len < 0) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too long or missing");
         return NULL;
     }
-    cJSON *json = cJSON_Parse(buf);
+    cJSON *json = invalid_json_string(buf, len) ? NULL : cJSON_Parse(buf);
     if (json == NULL) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON");
     }
@@ -191,14 +211,32 @@ static esp_err_t on_status(httpd_req_t *req)
         json_string(ssid, sizeof ssid, w.saved[w.current].ssid);
         snprintf(net, sizeof net, "\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d", ssid, w.ip, w.rssi);
     }
+    time_t now = time(NULL);
+    const devtime_zone_t *zone = devtime_current_zone();
+    int offset = devtime_offset_min(zone, now);
     char src[16], body[512];
     snprintf(body, sizeof body,
              "{\"name\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\",\"partition\":\"%s\",\"uptime_s\":%lld,\"free_heap\":%lu,"
-             "\"history_days\":%d,\"history_max_days\":%d,\"time\":%lld,\"time_source\":%s,%s,\"ap\":%s}",
+             "\"history_days\":%d,\"history_max_days\":%d,\"time\":%lld,\"time_source\":%s,\"timezone\":\"%s\",\"utc_offset_min\":%d,%s,\"ap\":%s}",
              CONFIG_ENVMON_DEVICE_NAME, app->version, app->date, app->time, esp_ota_get_running_partition()->label,
              (long long)(esp_timer_get_time() / 1000000), (unsigned long)esp_get_free_heap_size(), history_days(),
-             HISTORY_DAYS, (long long)time(NULL), name_or_null(src, devtime_source()), net, w.ap ? "true" : "false");
+             HISTORY_DAYS, (long long)now, name_or_null(src, devtime_source()), zone->name, offset, net, w.ap ? "true" : "false");
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t on_timezones(httpd_req_t *req)
+{
+    char body[1024] = "[";
+    size_t len = 1;
+    for (const devtime_zone_t *z = devtime_zones; z->name; z++) {
+        int n = snprintf(body + len, sizeof body - len, "%s\"%s\"", len == 1 ? "" : ",", z->name);
+        if (n < 0 || (size_t)n >= sizeof body - len) {
+            return httpd_resp_send_500(req);
+        }
+        len += n;
+    }
+    body[len++] = ']';
+    return send_json(req, body, len);
 }
 
 // 请求体是 Unix 秒数，浏览器在没有外网时帮设备校时
@@ -237,11 +275,11 @@ static esp_err_t send_settings(httpd_req_t *req)
         }
     }
     display_settings_t d = display_get();
-    char body[320];
+    char body[384];
     snprintf(body, sizeof body,
-             "{\"scd30\":%s,\"scd4x\":%s,\"season\":\"%s\",\"screen\":{\"on\":%s,\"brightness\":%u,\"night_brightness\":%u,\"night_from\":%u,\"night_to\":%u,"
+             "{\"scd30\":%s,\"scd4x\":%s,\"season\":\"%s\",\"timezone\":\"%s\",\"screen\":{\"on\":%s,\"brightness\":%u,\"night_brightness\":%u,\"night_from\":%u,\"night_to\":%u,"
              "\"flip\":%s,\"invert\":%s,\"language\":\"%s\"}}",
-             scd30, scd4x, SEASONS[comfort_season()], d.on ? "true" : "false", d.brightness, d.night_brightness, d.night_from, d.night_to,
+             scd30, scd4x, SEASONS[comfort_season()], devtime_current_zone()->name, d.on ? "true" : "false", d.brightness, d.night_brightness, d.night_from, d.night_to,
              d.flip ? "true" : "false", d.invert ? "true" : "false", d.english ? "en" : "zh");
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
 }
@@ -304,10 +342,20 @@ static const char *parse_screen(cJSON *json, display_settings_t *d, bool *change
 
 static esp_err_t on_settings_post(httpd_req_t *req)
 {
-    char body[256];
+    char body[320];
     cJSON *json = parse_body(req, body, sizeof body);
     if (json == NULL) {
         return ESP_OK;
+    }
+    const devtime_zone_t *zone = NULL;
+    cJSON *tz = cJSON_GetObjectItem(json, "timezone");
+    if (tz) {
+        const char *name = cJSON_GetStringValue(tz);
+        zone = name ? devtime_find_zone(name) : NULL;
+        if (!zone) {
+            cJSON_Delete(json);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown time zone");
+        }
     }
     cJSON *asc = cJSON_GetObjectItem(json, "asc"), *alt = cJSON_GetObjectItem(json, "altitude_m"),
           *model = cJSON_GetObjectItem(json, "co2_sensor"), *season = cJSON_GetObjectItem(json, "season");
@@ -346,6 +394,9 @@ static esp_err_t on_settings_post(httpd_req_t *req)
     }
     if (err == ESP_OK && season) {
         err = comfort_set_season(season_index);
+    }
+    if (err == ESP_OK && zone) {
+        err = devtime_set_timezone(zone);
     }
     cJSON_Delete(json);
     if (err == ESP_OK && changed) {
@@ -559,6 +610,7 @@ void webui_start(void)
         {.uri = "/api/history", .method = HTTP_GET, .handler = on_history},
         {.uri = "/api/status", .method = HTTP_GET, .handler = on_status},
         {.uri = "/api/time", .method = HTTP_POST, .handler = on_time},
+        {.uri = "/api/timezones", .method = HTTP_GET, .handler = on_timezones},
         {.uri = "/api/settings", .method = HTTP_GET, .handler = send_settings},
         {.uri = "/api/settings", .method = HTTP_POST, .handler = on_settings_post},
         {.uri = "/api/scd30/frc", .method = HTTP_POST, .handler = on_frc, .user_ctx = "SCD30"},
