@@ -270,6 +270,9 @@
     <div class="group">
       <h2 data-en="Display">屏幕</h2>
       <div class="row">
+        <div class="main"><b id="language-label" data-en="Screen language">屏幕语言</b><div class="seg" role="group" aria-labelledby="language-label"><button data-language="zh" lang="zh-CN">简体中文</button><button data-language="en" lang="en">English</button></div></div>
+      </div>
+      <div class="row">
         <div class="main"><b id="on-label" data-en="Screen on">点亮</b><div class="ctl"><button class="switch" role="switch" aria-checked="true" id="on" aria-labelledby="on-label"></button></div></div>
         <p class="desc" data-en="Turning off the display also turns off the backlight. You can still change settings.">关掉后背光和面板输出都停，其他设置照常可改。</p>
       </div>
@@ -610,7 +613,7 @@
   // ---- 设置
   function setSeason(s) {
     season = s;
-    document.querySelectorAll('#seasons button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.season === s));
+    selectOption('season', s);
     drawZones();
     if (latest) render(latest);
   }
@@ -629,14 +632,17 @@
     ['on', 'flip', 'invert'].forEach((k) => $(k).setAttribute('aria-checked', s.screen[k]));
     ['brightness', 'night_brightness'].forEach((k) => { $(k).value = s.screen[k]; $(k + 'v').textContent = s.screen[k] + '%'; });
     ['night_from', 'night_to'].forEach((k) => { $(k).value = s.screen[k]; });
+    selectOption('language', s.screen.language);
     setSeason(s.season);
   }
   async function saveSettings(patch, done) {
     try { const s = JSON.parse(await request('/api/settings', patch)); toast(done); return s; } catch (e) { toast(t('保存失败：', 'Could not save: ') + e.message); loadSettings(); }
   }
-  document.querySelectorAll('#seasons button').forEach((b) => b.addEventListener('click', async () => {
-    const s = await saveSettings({ season: b.dataset.season }, t('舒适区已更新', 'Comfort ranges updated'));
-    if (s) setSeason(s.season);
+  document.querySelectorAll('[data-season], [data-language]').forEach(b => b.addEventListener('click', async () => {
+    const {season, language} = b.dataset;
+    const s = await saveSettings({season, language}, language ? t('屏幕语言已保存', 'Screen language saved') : t('舒适区已更新', 'Comfort ranges updated'));
+    if (s && language) selectOption('language', s.screen.language);
+    if (s && season) setSeason(s.season);
   }));
   $('asc').addEventListener('click', async () => {
     const on = $('asc').getAttribute('aria-checked') !== 'true';
@@ -679,7 +685,6 @@
     heat.disabled = false; heat.textContent = label;
   });
 
-  // ---- 网络：列表来自 /api/wifi；连接是异步的，发出请求后轮询到设备空闲为止
   // 切换语言会重载页面，不能中断配网跟踪或升级后的分区核对。
   function setBusy(busy) {
     language.disabled = $('addnet').disabled = $('pick').disabled = busy;

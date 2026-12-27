@@ -81,7 +81,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 ## 日常使用
 
-**屏幕**：首页显示时钟、CO₂ 和温湿度，系统页显示网络、版本、运行时间、空闲内存、历史天数和对时来源。短按 BOOT 键翻页，长按 0.5 秒熄屏，再按点亮。网页「设置」页可控制亮屏、日夜亮度、180° 旋转和颜色反转（默认开启）。
+**屏幕**：首页显示时钟、CO₂ 和温湿度，系统页显示网络、版本、运行时间、空闲内存、历史天数和对时来源。短按 BOOT 键翻页，长按 0.5 秒熄屏，再按点亮。网页「设置 → 屏幕」可切换屏幕语言（默认简体中文，独立于网页），也可控制亮屏、日夜亮度、180° 旋转和颜色反转（默认开启）。
 
 **网页**：「读数」页显示露点、近 24 小时极值和历史趋势。设备通过 SNTP（`ntp.aliyun.com`、`cn.pool.ntp.org`）对时，无法访问外网时可由浏览器校时。屏幕、网页和夜间亮度均按东八区（UTC+8）计时，与语言无关。对时后，每分钟的平均值写入 `storage` 分区的 littlefs，每个样本 10 字节，每天按 UTC 零点分文件，最多保留 50 个日文件。
 
@@ -116,13 +116,14 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 `GET /api/settings` 返回 CO₂ 模块设置、季节和屏幕设置。`scd30`、`scd4x` 只返回当前使用的模块，未使用的为 `null`。SCD40/41 的设置在接入或修改时读取，查看网页不会中断测量。
 
 ```json
-{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true}}
+{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh"}}
 ```
 
-`POST /api/settings` 接受**扁平** JSON，例如 `{"brightness":60,"asc":true}`。字段均可选：
+`POST /api/settings` 接受**扁平** JSON，例如 `{"brightness":60,"asc":true}`。一次写入多项设置时，即使请求失败，也可能已有部分生效，重试前请用 `GET /api/settings` 核对。字段均可选：
 
 - `asc`（布尔）、`altitude_m`（整数，SCD30 为 0–5000 米，SCD40/41 为 0–3000 米）：保存在传感器中。用 `co2_sensor` 指定型号，例如 `{"co2_sensor":"SCD41","altitude_m":120}`；省略型号只能写 SCD30。SCD40/41 仅在值变化时写 EEPROM，写入后重启测量，约 5 秒后恢复读数。
 - `season`（`auto` / `summer` / `winter`）：设置温湿度舒适区。
+- `language`（`zh` / `en`）：屏幕语言，例如 `{"language":"en"}` 切换为英文。
 - `on`、`flip`、`invert`（布尔），`brightness`、`night_brightness`（0–100），`night_from`、`night_to`（整点 0–23）：屏幕设置立即生效。夜间时段可跨午夜，起止相同则不启用。季节和屏幕设置存入设备 NVS。
 
 `POST /api/co2/frc` 以已知浓度强制校准，例如 `{"co2_sensor":"SCD40","ppm":420}`（整数，400–2000 ppm）。先设置海拔，再在稳定的参考气体中连续测量至少 3 分钟。SCD40/41 测量时间不足时返回 409，修改设置重启测量后需重新计时。`POST /api/scd30/frc` 仍接受 `{"ppm":420}`，只用于 SCD30。
@@ -187,9 +188,9 @@ docker run --rm --network none -v "$PWD:/project:ro" -w /project \
 - 传感器：用虚拟 I²C 固定样本核对 15 种组合的识别、读数和温湿度来源，另测热插拔、CRC 错误恢复、SCD30 校准指令和 SCD40/41 提前校准返回 409。
 - 历史：核对跨日重启后保留的分钟记录、聚合时跳过缺测值，以及写入第 51 天时淘汰最早一天。
 - 配网和 OTA：核对配网后关闭热点。将同一固件上传到另一分区，验证取得 IP 前复位会回滚、取得 IP 后复位保留新分区。
-- 屏幕：从 SPI 数据还原 240×280 可见区，模拟两次 BOOT 短按，检查翻页后能回到原画面。
+- 屏幕：从 SPI 数据还原 240×280 可见区，模拟两次 BOOT 短按，检查翻页后能回到原画面。切换语言后核对画面变化及重启后保留的语言。
 
-设置 `ENVMON_SCREENSHOTS` 为已有的空目录，可导出 `home.png` 和 `system.png`。只测屏幕时执行 `python3 -I tests/firmware.py FirmwareTest.test_display`。用 Docker 导出时，在镜像名前加 `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out`。
+设置 `ENVMON_SCREENSHOTS` 为已有的空目录，可导出 `home.png` 和 `system.png`。只测屏幕时执行 `python3 -I tests/firmware.py -k test_display`。用 Docker 导出时，在镜像名前加 `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out`。
 
 ### 修改引脚
 

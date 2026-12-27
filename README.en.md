@@ -81,7 +81,7 @@ Both sensor types support hot swapping. The log shows `nan` until the first vali
 
 ## Everyday use
 
-**Display.** The home page shows the time, CO₂, temperature and humidity. The system page shows network details, firmware version, uptime, free memory, days of history and the clock source. Press BOOT briefly to switch pages. Hold for 0.5 seconds to turn the screen off and press again to wake it. In **Settings** you can turn the screen on or off, set day and night brightness, rotate it 180° and toggle color inversion (on by default).
+**Display.** The home page shows the time, CO₂, temperature and humidity. The system page shows network details, firmware version, uptime, free memory, days of history and the clock source. Press BOOT briefly to switch pages. Hold for 0.5 seconds to turn the screen off and press again to wake it. In **Settings → Display**, select **English** to change the screen language. The display defaults to Simplified Chinese, independently of the browser. You can also turn the screen on or off, set day and night brightness, rotate it 180° and toggle color inversion (on by default).
 
 **Web interface.** The **Readings** tab shows the dew point, 24-hour highs and lows, and historical trends. The device syncs its clock via SNTP (`ntp.aliyun.com`, `cn.pool.ntp.org`) or uses the browser clock when offline. The display, web interface and night brightness schedule use UTC+8 regardless of language. After clock sync, the device stores one-minute averages in littlefs on the `storage` partition (10 bytes per record). It keeps up to 50 daily files, with each day starting at midnight UTC.
 
@@ -116,13 +116,14 @@ Both sensor types support hot swapping. The log shows `nan` until the first vali
 `GET /api/settings` returns CO₂ sensor settings, season and display settings. Only the active module has a value under `scd30` or `scd4x`; the other is `null`. The device reads SCD40/41 settings when you connect the sensor or change its settings. Opening the page does not interrupt measurements.
 
 ```json
-{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true}}
+{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh"}}
 ```
 
-`POST /api/settings` accepts a **flat** JSON object such as `{"brightness":60,"asc":true}`. All fields are optional:
+`POST /api/settings` accepts a **flat** JSON object such as `{"brightness":60,"asc":true}`. If a request changes several settings and fails, some changes may already have taken effect. Check `GET /api/settings` before retrying. All fields are optional:
 
 - `asc` (automatic self-calibration, boolean) and `altitude_m` (integer, 0–5000 m for SCD30 or 0–3000 m for SCD40/41) are stored on the sensor. Specify the model with `co2_sensor`, e.g. `{"co2_sensor":"SCD41","altitude_m":120}`. Only SCD30 accepts writes without a model. For SCD40/41, the firmware writes to EEPROM only when a value changes, then restarts measurement. Readings resume after about 5 seconds.
 - `season` (`auto` / `summer` / `winter`) selects the temperature and humidity comfort ranges.
+- `language` (`zh` / `en`) selects the display language. For example, send `{"language":"en"}` to switch the screen to English.
 - `on`, `flip`, `invert` (booleans), `brightness`, `night_brightness` (0–100), `night_from`, `night_to` (whole hours, 0–23) take effect immediately. The night interval can span midnight. Set both hours to the same value to disable it. The device stores season and display settings in NVS.
 
 `POST /api/co2/frc` forces recalibration against a known CO₂ concentration, e.g. `{"co2_sensor":"SCD40","ppm":420}` (integer, 400–2000 ppm). Set the altitude first, then measure continuously in a stable reference gas for at least 3 minutes. SCD40/41 requests return 409 if it's too soon. Restart the timer if a settings change restarts measurement. `POST /api/scd30/frc` also accepts `{"ppm":420}` for SCD30 only.
@@ -187,9 +188,9 @@ The tests use loopback connections to the emulator. They do not flash a board.
 - **Sensors:** fixed samples on a virtual I²C bus verify detection, readings and the temperature and humidity source for all 15 combinations. Tests also cover hot swapping, CRC error recovery, the SCD30 calibration command and HTTP 409 for premature SCD40/41 calibration.
 - **History:** minute records survive a restart across midnight. Aggregation skips missing readings. Writing day 51 evicts the oldest day.
 - **Wi-Fi and OTA:** the hotspot closes after setup. The tests upload the same firmware to the other slot. Resetting before the device gets an IP address rolls back; resetting afterwards keeps the new slot.
-- **Display:** the emulator reconstructs the visible 240×280 area from SPI data. Two simulated short presses of BOOT must switch pages and return to the original screen.
+- **Display:** the emulator reconstructs the visible 240×280 area from SPI data. Two simulated short presses of BOOT must switch pages and return to the original screen. Switching languages must redraw the screen and survive a restart.
 
-Set `ENVMON_SCREENSHOTS` to an existing empty directory to export `home.png` and `system.png`. To test the display alone, run `python3 -I tests/firmware.py FirmwareTest.test_display`. In Docker, add `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out` before the image name to export screenshots.
+Set `ENVMON_SCREENSHOTS` to an existing empty directory to export `home.png` and `system.png`. To test the display alone, run `python3 -I tests/firmware.py -k test_display`. In Docker, add `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out` before the image name to export screenshots.
 
 ### Changing pins
 

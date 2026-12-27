@@ -13,6 +13,7 @@ typedef struct {
     uint8_t night_from, night_to; // 夜间时段的整点，from 到 to 不含 to，可跨午夜；相同表示不启用
     bool flip;                    // 转 180°，屏幕倒着装时用
     bool invert;                  // INVON，IPS 模组要开
+    bool english;
 } display_settings_t;
 
 // 需要 readings、history、wifi 都已启动；每秒刷新
