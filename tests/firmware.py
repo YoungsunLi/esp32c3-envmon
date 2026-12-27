@@ -1,52 +1,99 @@
 import json
 import socket
 import subprocess
+import sys
 import time
 import unittest
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing, contextmanager
 from http.client import HTTPConnection, IncompleteRead
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).parent / "esp-emulator/tools"))
+from cosim_tcp import Device, Session, i2c_claim
+
 WIFI = {"ssid": "envmon-test", "password": "emulator-only"}
-# SHT4x 的 0xFD 测量命令把寄存器指针设到 0xFD，两个带 CRC 的字跨过 0xFF 回绕。
-SHT4X = "0:0x46,reg=0xfd=0x66,reg=0xfe=0x66,reg=0xff=0x93,reg=0=0x80,reg=1=0,reg=2=0xa2"
+
+# Sensirion 帧预置每个字的 CRC，避免和驱动共用换算或校验逻辑。
+SHT4X = {"fd": "666693 8000a2"}
+SCD30_FRC_420 = "520401a44d"
+SCD4X = {"3f86": "", "3646": "", "2313": "0001b0", "2322": "000081", "21b1": "",
+         "e4b8": "0001b0", "ec05": "03202a 5f161a 8000a2"}
+CO2 = {
+    "SCD30": {0x61: {"0010000081": "", "0202": "0001b0", SCD30_FRC_420: "",
+                     "0300": "44480f 000081 41a000 000081 424855 000081"}},
+    "SCD40": {0x62: {**SCD4X, "202f": "000081"}},
+    "SCD41": {0x62: {**SCD4X, "202f": "1000ef"}},
+}
+TEMP_RH = {
+    "SHT4x": ({0x44: SHT4X}, 25.0, 56.5),
+    "SHT3x": ({0x44: {"2c06": "666693 666693"}}, 25.0, 40.0),
+    "HDC1080": ({0x40: {"ff": "1050", "fe": "5449", "021000": "", "00": "6000a000"}}, 21.88, 62.5),
+}
+
+
+class SensorBus(Device):
+    def __init__(self):
+        super().__init__(None)
+        self.devices = {}
+        self.pending = {}
+        self.writes = set()
+
+    def claims(self):
+        return [i2c_claim(addr, scl_pin=3, sda_pin=4) for addr in (0x40, 0x44, 0x46, 0x61, 0x62)]
+
+    def i2c(self, t):
+        commands = self.devices.get(t.addr)
+        if commands is None:
+            return False, b""
+        if t.write:
+            command = t.write.hex()
+            self.writes.add(command)
+            reply = commands.get(command)
+            if reply is None:
+                return False, b""
+            # Sensirion 命令写入和读回应答是两次独立事务。
+            self.pending[t.addr] = bytes.fromhex(reply)
+        if not t.read_len:
+            return True, b""
+        data = self.pending.pop(t.addr)
+        return len(data) == t.read_len, data
 
 
 class FirmwareTest(unittest.TestCase):
     def setUp(self):
-        local = ("127.0.0.1", 0)
-        with socket.create_server(local) as http, socket.create_server(local) as control:
-            self.port = http.getsockname()[1]
-            self.control = control.getsockname()
+        with ExitStack() as stack:
+            sockets = [stack.enter_context(socket.create_server(("127.0.0.1", 0))) for _ in range(3)]
+            self.port, self.control_port, self.bus_port = (s.getsockname()[1] for s in sockets)
         # STA 子网不能与固件的配网热点 192.168.4.0/24 重叠。
         net = f"user,net=10.0.2.0/24,restrict=on,hostfwd=tcp:127.0.0.1:{self.port}-:80"
         self.emu = subprocess.Popen([
             "esp-emu", "--chip", "esp32c3", "--firmware", "build/factory.bin",
-            "--elf", "build/esp32c3-envmon.elf", "--timeout", "60s", "--i2c-dev", SHT4X,
-            "--control-tcp", f"127.0.0.1:{self.control[1]}",
+            "--elf", "build/esp32c3-envmon.elf", "--timeout", "60s",
+            "--control-tcp", f"127.0.0.1:{self.control_port}", "--cosim-tcp", f"127.0.0.1:{self.bus_port}",
             "--net", net, "--wifi-fw-ap-password", "", "--wifi-auth", "wpa2-psk",
             "--wifi-ssid", WIFI["ssid"], "--wifi-password", WIFI["password"],
         ], stdin=subprocess.DEVNULL)
         self.addCleanup(self.emu.wait)
         self.addCleanup(self.emu.kill)
-        self.wait_status(partition="ota_0", ap=True, ssid=None, ip=None)
+        self.wait_for("status", partition="ota_0", ap=True, ssid=None, ip=None)
 
-    def wait_status(self, **expected):
+    def wait_for(self, path, **expected):
         deadline = time.monotonic() + 25
         while self.emu.poll() is None:
             try:
-                status = self.api("status")
-                if expected.items() <= status.items():
+                result = self.api(path)
+                if expected.items() <= result.items():
                     return
             except (ConnectionError, TimeoutError, IncompleteRead) as error:
                 # 启动和关闭热点时，端口转发可能暂时没有可用链路。
-                status = error
+                result = error
             if time.monotonic() >= deadline:
-                self.fail(f"等待 {expected} 超时，最后一次响应：{status}")
+                self.fail(f"等待 {expected} 超时，最后一次响应：{result}")
             time.sleep(0.25)
         self.fail(f"模拟器提前退出：{self.emu.returncode}")
 
-    def api(self, path, data=None):
+    def api(self, path, data=None, *, status=200):
         with closing(HTTPConnection("127.0.0.1", self.port, timeout=15 if path == "ota" else 2)) as conn:
             conn.request("GET" if data is None else "POST", f"/api/{path}", data)
             try:
@@ -57,35 +104,81 @@ class FirmwareTest(unittest.TestCase):
                 # 重启可能截断响应，重发会覆盖原分区。
                 print(f"OTA 响应中断：{error!r}，检查启动分区")
                 return
-            self.assertEqual(response.status, 200, response.reason)
+            self.assertEqual(response.status, status, response.reason)
             if data is None:
                 return json.load(response)
 
     def upgrade_and_reset(self, **expected):
         # 两个分区运行同一镜像，只有分区名能区分确认与回滚。
         self.api("ota", Path("build/esp32c3-envmon.bin").read_bytes())
-        self.wait_status(partition="ota_1", **expected)
-        with socket.create_connection(self.control, timeout=5) as control:
+        self.wait_for("status", partition="ota_1", **expected)
+        with socket.create_connection(("127.0.0.1", self.control_port), timeout=5) as control:
             control.sendall(b"reset\n")
             with control.makefile("rb") as reply:
                 self.assertEqual(reply.readline(), b"ok\n")
 
-    def test_readings(self):
-        self.assertEqual(self.api("readings"), {
-            "temp_c": 25.0, "rh": 56.5, "temp_rh_sensor": "SHT4x",
-            "co2_ppm": None, "co2_sensor": None,
-        })
+    def check_readings(self, bus, co2=None, temp_rh=None):
+        devices = CO2[co2] if co2 else {}
+        temp, rh = (20.0, 50.0) if co2 else (None, None)
+        if temp_rh:
+            sensor, temp, rh = TEMP_RH[temp_rh]
+            devices = devices | sensor
+        bus.devices = devices
+        self.wait_for("readings", temp_c=temp, rh=rh, temp_rh_sensor=temp_rh or co2,
+                      co2_ppm=800 if co2 else None, co2_sensor=co2)
+
+    @contextmanager
+    def sensor_bus(self):
+        bus = SensorBus()
+        session = Session(self.bus_port, [bus])
+        with closing(session.sock), ThreadPoolExecutor(1) as worker:
+            task = worker.submit(session.run)
+            try:
+                yield bus
+            finally:
+                bus.finish()
+                self.assertEqual(task.result(), [])
+
+    def test_sensor_matrix(self):
+        with self.sensor_bus() as bus:
+            for co2 in (None, *CO2):
+                # SCD40 和 SCD41 共用地址，换模块前要让固件采到一次断开。
+                self.check_readings(bus)
+                if co2:
+                    self.check_readings(bus, co2)
+                for sensor in TEMP_RH:
+                    self.check_readings(bus, co2, sensor)
+
+    def test_bad_crc_keeps_co2_only(self):
+        with self.sensor_bus() as bus:
+            good = CO2["SCD30"] | {0x46: SHT4X}
+            bus.devices = good
+            self.wait_for("readings", temp_rh_sensor="SHT4x", co2_sensor="SCD30")
+            bus.devices = good | {0x46: {"fd": "666693 8000a3"}}
+            self.wait_for("readings", temp_c=None, rh=None, temp_rh_sensor=None, co2_ppm=800)
+            bus.devices = good
+            _, temp, rh = TEMP_RH["SHT4x"]
+            self.wait_for("readings", temp_c=temp, rh=rh, temp_rh_sensor="SHT4x", co2_ppm=800)
+
+    def test_forced_calibration_before_warmup(self):
+        with self.sensor_bus() as bus:
+            for co2 in CO2:
+                self.check_readings(bus, co2)
+                body = json.dumps({"co2_sensor": co2, "ppm": 420})
+                self.api("co2/frc", body, status=200 if co2 == "SCD30" else 409)
+                self.check_readings(bus)
+            self.assertIn(SCD30_FRC_420, bus.writes)
 
     def test_ota_rollback_without_ip(self):
         self.upgrade_and_reset(ap=True, ip=None)
-        self.wait_status(partition="ota_0", ap=True)
+        self.wait_for("status", partition="ota_0", ap=True)
 
     def test_provision_and_confirm_ota(self):
         self.api("wifi", json.dumps(WIFI))
         connected = {"ap": False, "ssid": WIFI["ssid"], "ip": "10.0.2.2"}
-        self.wait_status(**connected)
+        self.wait_for("status", **connected)
         self.upgrade_and_reset(**connected)
-        self.wait_status(partition="ota_1", **connected)
+        self.wait_for("status", partition="ota_1", **connected)
 
 
 if __name__ == "__main__":
