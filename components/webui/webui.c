@@ -490,17 +490,21 @@ static esp_err_t on_wifi_delete(httpd_req_t *req)
     return with_ssid(req, wifi_remove);
 }
 
+static esp_err_t send_asset(httpd_req_t *req, const char *type, const uint8_t *start, const uint8_t *end)
+{
+    esp_err_t err = httpd_resp_set_type(req, type);
+    return err == ESP_OK ? httpd_resp_send(req, (const char *)start, end - start) : err;
+}
+
 static esp_err_t on_index(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_send(req, (const char *)index_html_start, index_html_end - index_html_start);
+    return send_asset(req, "text/html; charset=utf-8", index_html_start, index_html_end);
 }
 
 static esp_err_t on_font(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "font/woff2");
-    httpd_resp_set_hdr(req, "Cache-Control", "max-age=31536000, immutable");
-    return httpd_resp_send(req, (const char *)num_woff2_start, num_woff2_end - num_woff2_start);
+    esp_err_t err = httpd_resp_set_hdr(req, "Cache-Control", "max-age=31536000, immutable");
+    return err == ESP_OK ? send_asset(req, "font/woff2", num_woff2_start, num_woff2_end) : err;
 }
 
 // 请求体就是固件镜像，写进另一个 OTA 分区后重启；镜像头部由 esp_ota_write 校验
@@ -540,10 +544,6 @@ static esp_err_t on_ota(httpd_req_t *req)
 
 void webui_start(void)
 {
-    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 17;
-    httpd_handle_t server;
-    ESP_ERROR_CHECK(httpd_start(&server, &cfg));
     const httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = on_index},
         {.uri = "/num.woff2", .method = HTTP_GET, .handler = on_font},
@@ -563,7 +563,11 @@ void webui_start(void)
         {.uri = "/api/wifi/delete", .method = HTTP_POST, .handler = on_wifi_delete},
         {.uri = "/api/ota", .method = HTTP_POST, .handler = on_ota},
     };
-    for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.max_uri_handlers = sizeof routes / sizeof routes[0];
+    httpd_handle_t server;
+    ESP_ERROR_CHECK(httpd_start(&server, &cfg));
+    for (size_t i = 0; i < cfg.max_uri_handlers; i++) {
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));
     }
 }

@@ -25,11 +25,12 @@
   main { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px; }
   .num { font-family: var(--num); font-variant-numeric: tabular-nums; }
 
-  /* 手机上标题和状态一行、地址单独一行；宽屏三者一行 */
   header { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 12px; padding: 4px 0 12px; }
   header h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: 0.02em; }
-  .addr { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
-  @media (min-width: 600px) { header { grid-template-columns: auto 1fr auto; } .addr { grid-column: 2; grid-row: 1; } .link { grid-column: 3; } }
+  .addr { color: var(--muted); font-size: 13px; }
+  #language { color: var(--ink); cursor: pointer; background: none; border: none; font: 13px var(--font); text-decoration: underline; text-underline-offset: 3px; padding: 4px 0; }
+  .link, #language { justify-self: end; }
+  @media (min-width: 640px) { header { grid-template-columns: auto 1fr auto auto; } .addr { grid-column: 2; grid-row: 1; } .link { grid-column: 3; } }
   .link { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; white-space: nowrap; }
   .link .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--online); animation: breathe 2.4s ease-in-out infinite; }
   @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
@@ -45,6 +46,8 @@
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .tile { background: var(--surface); border-radius: var(--radius); padding: 14px 16px 12px; min-width: 0; }
   .tile.co2 { grid-column: 1 / -1; padding-top: 16px; }
+  .tile:not(.co2) { display: flex; flex-direction: column; }
+  .tile > .state { flex: 1; }
   .label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); }
   .ext { font-size: 11px; white-space: nowrap; } /* 近 24 小时极值：给"现在"一个参照 */
   .co2 .label { justify-content: flex-start; gap: 12px; }
@@ -98,8 +101,10 @@
   .group { margin-bottom: 20px; }
   .group h2 { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; margin: 0 0 2px; }
   .row { padding: 12px 0; border-bottom: 1px solid var(--line); }
-  .row .main { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .row .main b { font-weight: 600; white-space: nowrap; }
+  .row .main { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+  .row .main b { font-weight: 600; }
+  .row .ctl:has(input[type="password"]) { flex: 1 1 260px; justify-content: flex-end; }
+  .net .ctl { flex: none; }
   .row .desc { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
   .row .ctl, .net .ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
   #co2group:not([data-model]) .row { display: none; }
@@ -146,6 +151,12 @@
   @media (max-width: 480px) {
     .tile.co2 .value { font-size: 64px; }
     .tile .value { font-size: 40px; }
+    nav { justify-content: space-between; }
+    nav button { padding-inline: 4px; }
+    .label, .chart .cap { flex-wrap: wrap; row-gap: 0; }
+    .dew { display: block; margin: 0; }
+    input[type="range"] { width: clamp(90px, 100vw - 225px, 140px); }
+    .kv dd, .addr, .status { overflow-wrap: anywhere; }
   }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
@@ -153,16 +164,17 @@
 <body>
 <main>
   <header>
-    <h1>ESP32-C3 环境小站</h1>
-    <span class="link" id="link"><i class="dot"></i><span id="age">连接中…</span></span>
+    <h1 data-en="ESP32-C3 air monitor">ESP32-C3 环境小站</h1>
+    <span class="link" id="link"><i class="dot"></i><span id="age" data-en="Connecting…">连接中…</span></span>
     <small class="addr" id="addr"></small>
+    <button id="language" lang="en">English</button>
   </header>
 
   <nav role="tablist">
-    <button role="tab" aria-selected="true" data-tab="readings">读数</button>
-    <button role="tab" aria-selected="false" data-tab="settings">设置</button>
-    <button role="tab" aria-selected="false" data-tab="firmware">固件</button>
-    <button role="tab" aria-selected="false" data-tab="network">网络</button>
+    <button role="tab" aria-selected="true" data-tab="readings" data-en="Readings">读数</button>
+    <button role="tab" aria-selected="false" data-tab="settings" data-en="Settings">设置</button>
+    <button role="tab" aria-selected="false" data-tab="firmware" data-en="Firmware">固件</button>
+    <button role="tab" aria-selected="false" data-tab="network" data-en="Network">网络</button>
   </nav>
 
   <section id="tab-readings">
@@ -170,7 +182,7 @@
       <div class="tile co2" id="co2tile">
         <div class="head">
           <div>
-            <div class="label">二氧化碳<span class="ext num" id="co2ext"></span></div>
+            <div class="label"><span data-en="CO₂">二氧化碳</span><span class="ext num" id="co2ext"></span></div>
             <div class="value"><span id="co2">—</span><span class="unit">ppm</span></div>
           </div>
           <span class="state" id="co2state">—</span>
@@ -179,16 +191,16 @@
         <div class="zlab"><span style="left: 0; transform: none">400</span><span style="left: 25%">800</span><span style="left: 37.5%">1000</span><span style="left: 68.75%">1500</span><span style="left: 100%; transform: translateX(-100%)">2000</span></div>
       </div>
       <div class="tile" id="ttile">
-        <div class="label">温度<span class="ext num" id="tempext"></span></div>
+        <div class="label"><span data-en="Temp">温度</span><span class="ext num" id="tempext"></span></div>
         <div class="value"><span id="temp">—</span><span class="unit">°C</span></div>
         <div class="state" id="tstate">—</div>
         <div class="track" id="ttrack"><i class="mark" id="tmark" style="left: 0"></i></div>
         <div class="zlab" id="tlab"></div>
       </div>
       <div class="tile" id="htile">
-        <div class="label">湿度<span class="ext num" id="rhext"></span></div>
+        <div class="label"><span data-en="RH">湿度</span><span class="ext num" id="rhext"></span></div>
         <div class="value"><span id="rh">—</span><span class="unit">%RH</span></div>
-        <div class="state"><span id="hstate">—</span><span class="dew" id="dewline">· 露点 <b class="num" id="dew">—</b> °C</span></div>
+        <div class="state"><span id="hstate">—</span><span class="dew" id="dewline"><span data-en="Dew point">露点</span> <b class="num" id="dew">—</b> °C</span></div>
         <div class="track" id="htrack"><i class="mark" id="hmark" style="left: 0"></i></div>
         <div class="zlab" id="hlab"></div>
       </div>
@@ -196,156 +208,155 @@
 
     <div class="trend">
       <div class="bar-top">
-        <div class="seg" role="group" aria-label="时间范围" id="ranges">
-          <button aria-pressed="true" data-range="1h">1 小时</button>
-          <button aria-pressed="false" data-range="1d">1 天</button>
-          <button aria-pressed="false" data-range="3d">3 天</button>
-          <button aria-pressed="false" data-range="7d">7 天</button>
-          <button aria-pressed="false" data-range="30d">30 天</button>
-          <button aria-pressed="false" data-range="all">全部</button>
+        <div class="seg" role="group" aria-label="时间范围" data-label="Time range" id="ranges">
+          <button aria-pressed="true" data-range="1h" data-en="1 h">1 小时</button>
+          <button aria-pressed="false" data-range="1d" data-en="1 d">1 天</button>
+          <button aria-pressed="false" data-range="3d" data-en="3 d">3 天</button>
+          <button aria-pressed="false" data-range="7d" data-en="7 d">7 天</button>
+          <button aria-pressed="false" data-range="30d" data-en="30 d">30 天</button>
+          <button aria-pressed="false" data-range="all" data-en="All">全部</button>
         </div>
       </div>
-      <p class="note" id="nosync" hidden>设备还没对上时间，暂不记录历史。有外网时会自动对时；没有外网时本页会用你手机的时间帮它校时。</p>
+      <p class="note" id="nosync" hidden data-en="History starts after clock sync. If the device is offline, this page uses your browser clock.">设备对时后才记录历史。没有外网时，本页会用浏览器时间校时。</p>
       <div class="chart" data-key="co2" style="--c: var(--c-co2)">
-        <div class="cap"><span class="title"><i class="sw"></i>二氧化碳 <b></b> ppm</span><span class="num range"></span></div>
-        <div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none"><g class="grid"></g><path class="area" fill="var(--c)" fill-opacity="0.14"></path><path class="line" fill="none" stroke="var(--c)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><circle class="end" r="3" fill="var(--c)"></circle><line class="cursor" y1="0" y2="120" stroke="var(--ink)" stroke-opacity="0.5" stroke-width="1" vector-effect="non-scaling-stroke"></line><circle class="pt" r="4" fill="var(--c)" stroke="var(--bg)" stroke-width="2"></circle></svg><div class="ylab"></div><div class="tip"></div><div class="empty" hidden>暂无数据</div></div>
+        <div class="cap"><span class="title"><i class="sw"></i><span data-en="CO₂">二氧化碳</span> <b></b> ppm</span><span class="num range"></span></div>
+        <div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none"><g class="grid"></g><path class="area" fill="var(--c)" fill-opacity="0.14"></path><path class="line" fill="none" stroke="var(--c)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><circle class="end" r="3" fill="var(--c)"></circle><line class="cursor" y1="0" y2="120" stroke="var(--ink)" stroke-opacity="0.5" stroke-width="1" vector-effect="non-scaling-stroke"></line><circle class="pt" r="4" fill="var(--c)" stroke="var(--bg)" stroke-width="2"></circle></svg><div class="ylab"></div><div class="tip"></div><div class="empty" hidden data-en="No data yet">暂无数据</div></div>
         <div class="x"></div>
       </div>
       <div class="chart" data-key="temp" style="--c: var(--c-temp)">
-        <div class="cap"><span class="title"><i class="sw"></i>温度 <b></b> °C</span><span class="num range"></span></div>
-        <div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none"><g class="grid"></g><path class="area" fill="var(--c)" fill-opacity="0.14"></path><path class="line" fill="none" stroke="var(--c)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><circle class="end" r="3" fill="var(--c)"></circle><line class="cursor" y1="0" y2="120" stroke="var(--ink)" stroke-opacity="0.5" stroke-width="1" vector-effect="non-scaling-stroke"></line><circle class="pt" r="4" fill="var(--c)" stroke="var(--bg)" stroke-width="2"></circle></svg><div class="ylab"></div><div class="tip"></div><div class="empty" hidden>暂无数据</div></div>
+        <div class="cap"><span class="title"><i class="sw"></i><span data-en="Temperature">温度</span> <b></b> °C</span><span class="num range"></span></div>
+        <div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none"><g class="grid"></g><path class="area" fill="var(--c)" fill-opacity="0.14"></path><path class="line" fill="none" stroke="var(--c)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><circle class="end" r="3" fill="var(--c)"></circle><line class="cursor" y1="0" y2="120" stroke="var(--ink)" stroke-opacity="0.5" stroke-width="1" vector-effect="non-scaling-stroke"></line><circle class="pt" r="4" fill="var(--c)" stroke="var(--bg)" stroke-width="2"></circle></svg><div class="ylab"></div><div class="tip"></div><div class="empty" hidden data-en="No data yet">暂无数据</div></div>
         <div class="x"></div>
       </div>
       <div class="chart" data-key="rh" style="--c: var(--c-rh)">
-        <div class="cap"><span class="title"><i class="sw"></i>湿度 <b></b> %RH</span><span class="num range"></span></div>
-        <div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none"><g class="grid"></g><path class="area" fill="var(--c)" fill-opacity="0.14"></path><path class="line" fill="none" stroke="var(--c)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><circle class="end" r="3" fill="var(--c)"></circle><line class="cursor" y1="0" y2="120" stroke="var(--ink)" stroke-opacity="0.5" stroke-width="1" vector-effect="non-scaling-stroke"></line><circle class="pt" r="4" fill="var(--c)" stroke="var(--bg)" stroke-width="2"></circle></svg><div class="ylab"></div><div class="tip"></div><div class="empty" hidden>暂无数据</div></div>
+        <div class="cap"><span class="title"><i class="sw"></i><span data-en="Humidity">湿度</span> <b></b> %RH</span><span class="num range"></span></div>
+        <div class="plot"><svg viewBox="0 0 600 120" preserveAspectRatio="none"><g class="grid"></g><path class="area" fill="var(--c)" fill-opacity="0.14"></path><path class="line" fill="none" stroke="var(--c)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><circle class="end" r="3" fill="var(--c)"></circle><line class="cursor" y1="0" y2="120" stroke="var(--ink)" stroke-opacity="0.5" stroke-width="1" vector-effect="non-scaling-stroke"></line><circle class="pt" r="4" fill="var(--c)" stroke="var(--bg)" stroke-width="2"></circle></svg><div class="ylab"></div><div class="tip"></div><div class="empty" hidden data-en="No data yet">暂无数据</div></div>
         <div class="x"></div>
       </div>
     </div>
   </section>
 
   <section id="tab-settings" hidden>
-    <p class="note">设置断电不丢：传感器校准项存在传感器里，舒适区存在设备里；页面打开时读回当前值。</p>
+    <p class="note" data-en="The sensor stores calibration settings. The device stores comfort and display settings. All survive a power cycle.">校准参数保存在传感器里，舒适区和屏幕设置保存在设备里，断电不丢。</p>
     <div class="group" id="co2group">
-      <h2>二氧化碳传感器 · <span id="co2Sensor">—</span></h2>
+      <h2><span data-en="CO₂ sensor">二氧化碳传感器</span> · <span id="co2Sensor">—</span></h2>
       <div class="row">
-        <div class="main"><b>自动校准 ASC</b><div class="ctl"><button class="switch" role="switch" aria-checked="false" id="asc" aria-label="自动校准"></button></div></div>
+        <div class="main"><b id="asc-label" data-en="Auto calibration (ASC)">自动校准 ASC</b><div class="ctl"><button class="switch" role="switch" aria-checked="false" id="asc" aria-labelledby="asc-label"></button></div></div>
         <p class="desc" id="ascDesc"></p>
       </div>
       <div class="row">
-        <div class="main"><b>手动校准 FRC</b><div class="ctl"><input type="number" id="frc" required min="400" max="2000" step="1"><span class="unit-in">ppm</span><button class="btn" id="frcbtn">校准</button></div></div>
-        <p class="desc">先设置海拔，再在浓度已知且稳定的环境里连续测量至少 3 分钟。输入参考仪读数，校准会改变传感器的校准参数。</p>
+        <div class="main"><b id="frc-label" data-en="Manual (FRC)">手动校准 FRC</b><div class="ctl"><input type="number" id="frc" aria-labelledby="frc-label" required min="400" max="2000" step="1"><span class="unit-in">ppm</span><button class="btn" id="frcbtn" data-en="Calibrate">校准</button></div></div>
+        <p class="desc" data-en="Set altitude first. Measure at a stable, known concentration for at least 3 minutes. Enter the reference reading. Calibration changes the sensor’s stored parameters.">先设置海拔，再在浓度已知且稳定的环境里连续测量至少 3 分钟。输入参考仪读数，校准会改变传感器的校准参数。</p>
       </div>
       <div class="row">
-        <div class="main"><b>海拔</b><div class="ctl"><input type="number" id="alt" required min="0" step="1"><span class="unit-in">m</span><button class="btn" id="altbtn">保存</button></div></div>
-        <p class="desc">读数随气压变化，每 100 m 偏差约 1%。海平面附近填 0。</p>
+        <div class="main"><b id="alt-label" data-en="Altitude">海拔</b><div class="ctl"><input type="number" id="alt" aria-labelledby="alt-label" required min="0" step="1"><span class="unit-in">m</span><button class="btn" id="altbtn" data-en="Save">保存</button></div></div>
+        <p class="desc" data-en="Air pressure affects readings by about 1% per 100 m. Use 0 near sea level.">读数随气压变化，每 100 m 偏差约 1%。海平面附近填 0。</p>
       </div>
     </div>
     <div class="group">
-      <h2>温湿度传感器 · <span id="tempRhSensor">—</span></h2>
+      <h2><span data-en="Temperature and humidity sensor">温湿度传感器</span> · <span id="tempRhSensor">—</span></h2>
       <div class="row" id="heater" hidden>
-        <div class="main"><b>除湿加热</b><div class="ctl"><button class="btn" id="heat">加热 1 秒</button></div></div>
-        <p class="desc">结露或长期高湿后用，加热 1 秒恢复湿度精度；之后一分钟传感器还热着，温湿度不显示。</p>
+        <div class="main"><b data-en="Dry sensor">除湿加热</b><div class="ctl"><button class="btn" id="heat" data-en="Heat for 1 s">加热 1 秒</button></div></div>
+        <p class="desc" data-en="Use after condensation or prolonged high humidity. Temperature and humidity readings pause for one minute while the sensor cools.">结露或长期高湿后使用。加热后需冷却一分钟，期间不显示温湿度。</p>
       </div>
     </div>
     <div class="group">
-      <h2>舒适区</h2>
+      <h2 data-en="Comfort ranges">舒适区</h2>
       <div class="row">
-        <div class="main"><b>判断标准</b><div class="ctl"><div class="seg" role="group" aria-label="季节" id="seasons"><button aria-pressed="true" data-season="auto">自动</button><button aria-pressed="false" data-season="summer">夏季</button><button aria-pressed="false" data-season="winter">冬季</button></div></div></div>
-        <p class="desc">按 GB/T 18883-2022：夏季 22–28 °C、40–80%，冬季 16–24 °C、30–60%。自动时 5–10 月按夏季。当前：<span id="zonecap"></span></p>
+        <div class="main"><b id="season-label" data-en="Season">季节</b><div class="ctl"><div class="seg" role="group" aria-labelledby="season-label" id="seasons"><button aria-pressed="true" data-season="auto" data-en="Auto">自动</button><button aria-pressed="false" data-season="summer" data-en="Summer">夏季</button><button aria-pressed="false" data-season="winter" data-en="Winter">冬季</button></div></div></div>
+        <p class="desc"><span data-en="GB/T 18883-2022: summer 22–28 °C, 40–80%; winter 16–24 °C, 30–60%. Auto uses summer from May through October. Current: ">按 GB/T 18883-2022：夏季 22–28 °C、40–80%，冬季 16–24 °C、30–60%。自动时 5–10 月按夏季。当前：</span><span id="zonecap"></span></p>
       </div>
     </div>
     <div class="group">
-      <h2>屏幕</h2>
+      <h2 data-en="Display">屏幕</h2>
       <div class="row">
-        <div class="main"><b>点亮</b><div class="ctl"><button class="switch" role="switch" aria-checked="true" id="on" aria-label="点亮"></button></div></div>
-        <p class="desc">关掉后背光和面板输出都停，其他设置照常可改。</p>
+        <div class="main"><b id="on-label" data-en="Screen on">点亮</b><div class="ctl"><button class="switch" role="switch" aria-checked="true" id="on" aria-labelledby="on-label"></button></div></div>
+        <p class="desc" data-en="Turning off the display also turns off the backlight. You can still change settings.">关掉后背光和面板输出都停，其他设置照常可改。</p>
       </div>
       <div class="row">
-        <div class="main"><b>亮度</b><div class="ctl"><input type="range" id="brightness" min="5" max="100" step="5" aria-label="亮度"><span class="unit-in num pct" id="brightnessv"></span></div></div>
+        <div class="main"><b id="brightness-label" data-en="Day brightness">亮度</b><div class="ctl"><input type="range" id="brightness" min="5" max="100" step="5" aria-labelledby="brightness-label"><span class="unit-in num pct" id="brightnessv"></span></div></div>
       </div>
       <div class="row">
-        <div class="main"><b>夜间亮度</b><div class="ctl"><input type="range" id="night_brightness" min="0" max="100" step="5" aria-label="夜间亮度"><span class="unit-in num pct" id="night_brightnessv"></span></div></div>
-        <p class="desc">从 <input type="number" class="hour num" id="night_from" min="0" max="23" aria-label="夜间开始"> 时到 <input type="number" class="hour num" id="night_to" min="0" max="23" aria-label="夜间结束"> 时用这个亮度，可跨午夜；两个相同则不启用。少发点光，背光也更耐用。</p>
+        <div class="main"><b id="night-label" data-en="Night brightness">夜间亮度</b><div class="ctl"><input type="range" id="night_brightness" min="0" max="100" step="5" aria-labelledby="night-label"><span class="unit-in num pct" id="night_brightnessv"></span></div></div>
+        <p class="desc"><span data-en="From">从</span> <input type="number" class="hour num" id="night_from" min="0" max="23" aria-label="夜间开始" data-label="Night starts"> <span data-en="to">时到</span> <input type="number" class="hour num" id="night_to" min="0" max="23" aria-label="夜间结束" data-label="Night ends"> <span data-en="(UTC+8, 24-hour clock). Can span midnight. Set equal hours to disable.">时（东八区），可跨午夜。起止相同则不启用。</span></p>
       </div>
       <div class="row">
-        <div class="main"><b>旋转 180°</b><div class="ctl"><button class="switch" role="switch" aria-checked="false" id="flip" aria-label="旋转 180°"></button></div></div>
-        <p class="desc">屏幕倒着装时打开。</p>
+        <div class="main"><b id="flip-label" data-en="Rotate 180°">旋转 180°</b><div class="ctl"><button class="switch" role="switch" aria-checked="false" id="flip" aria-labelledby="flip-label"></button></div></div>
+        <p class="desc" data-en="Enable if the display is mounted upside down.">屏幕倒着装时打开。</p>
       </div>
       <div class="row">
-        <div class="main"><b>颜色反转</b><div class="ctl"><button class="switch" role="switch" aria-checked="true" id="invert" aria-label="颜色反转"></button></div></div>
-        <p class="desc">IPS 屏通常要开；黑底发白就是反了。</p>
+        <div class="main"><b id="invert-label" data-en="Invert colors">颜色反转</b><div class="ctl"><button class="switch" role="switch" aria-checked="true" id="invert" aria-labelledby="invert-label"></button></div></div>
+        <p class="desc" data-en="Usually on for IPS panels. Toggle if black appears white.">IPS 屏通常要开；黑底发白就是反了。</p>
       </div>
     </div>
   </section>
 
   <section id="tab-firmware" hidden>
     <div class="group">
-      <h2>当前固件</h2>
+      <h2 data-en="Current firmware">当前固件</h2>
       <dl class="kv">
-        <dt>版本</dt><dd id="version"></dd>
-        <dt>编译</dt><dd id="built"></dd>
-        <dt>分区</dt><dd id="partition"></dd>
-        <dt>设备时间</dt><dd id="devtime"></dd>
-        <dt>已运行</dt><dd id="uptime"></dd>
-        <dt>空闲内存</dt><dd id="heap"></dd>
-        <dt>历史数据</dt><dd id="hist"></dd>
+        <dt data-en="Version">版本</dt><dd id="version"></dd>
+        <dt data-en="Built">编译</dt><dd id="built"></dd>
+        <dt data-en="Partition">分区</dt><dd id="partition"></dd>
+        <dt data-en="Device time">设备时间</dt><dd id="devtime"></dd>
+        <dt data-en="Uptime">已运行</dt><dd id="uptime"></dd>
+        <dt data-en="Free memory">空闲内存</dt><dd id="heap"></dd>
+        <dt data-en="History">历史数据</dt><dd id="hist"></dd>
       </dl>
     </div>
     <div class="group">
-      <h2>更新</h2>
+      <h2 data-en="Update">更新</h2>
       <div class="upload">
         <input type="file" id="file" accept=".bin" hidden>
-        <button class="btn" id="pick">选择固件</button>
-        <span class="file" id="fname">未选择</span>
-        <button class="btn primary" id="flash" disabled>上传并重启</button>
+        <button class="btn" id="pick" data-en="Choose firmware">选择固件</button>
+        <span class="file" id="fname" data-en="No file selected">未选择</span>
+        <button class="btn primary" id="flash" disabled data-en="Upload and restart">上传并重启</button>
       </div>
       <div class="bar"><i id="prog"></i></div>
-      <div class="status" id="ostatus">新固件连上 Wi-Fi 后才算确认，否则下次复位自动回滚到当前版本。</div>
+      <div class="status" id="ostatus" data-en="Use ota.bin, not factory.bin. The new firmware confirms the update when it gets an IP address over Wi-Fi. Resetting before then rolls back the update.">请用 ota.bin，不要上传 factory.bin。新固件通过 Wi-Fi 取得 IP 地址后才确认升级，在此之前复位会回滚到当前版本。</div>
     </div>
   </section>
 
   <section id="tab-network" hidden>
     <div class="group">
-      <h2>当前连接</h2>
+      <h2 data-en="Current connection">当前连接</h2>
       <dl class="kv">
-        <dt>网络</dt><dd id="ssid"></dd>
-        <dt>地址</dt><dd id="netaddr"></dd>
-        <dt>信号</dt><dd id="rssi"></dd>
+        <dt data-en="Network">网络</dt><dd id="ssid"></dd>
+        <dt data-en="Address">地址</dt><dd id="netaddr"></dd>
+        <dt data-en="Signal">信号</dt><dd id="rssi"></dd>
       </dl>
     </div>
     <div class="group">
-      <h2>已保存的网络</h2>
-      <p class="note">开机或掉线时，在附近能搜到的已保存网络里按信号从强到弱依次尝试，最多保存 5 个。</p>
+      <h2 data-en="Saved networks">已保存的网络</h2>
+      <p class="note" data-en="Save up to 5 networks. On startup or after a disconnect, the device tries the strongest visible networks first.">最多保存 5 个网络。开机或掉线时优先尝试能搜到且信号强的网络。</p>
       <div id="saved"></div>
     </div>
     <div class="group">
-      <h2>添加网络</h2>
+      <h2 data-en="Add network">添加网络</h2>
       <div class="row">
-        <div class="main"><b>附近的网络</b><div class="ctl"><button class="btn" id="scan">扫描</button></div></div>
-        <p class="desc">点一个自动填入名称；隐藏网络直接手填。</p>
+        <div class="main"><b data-en="Nearby networks">附近的网络</b><div class="ctl"><button class="btn" id="scan" data-en="Scan">扫描</button></div></div>
+        <p class="desc" data-en="Choose a 2.4 GHz network or type the name of a hidden network.">选择一个 2.4 GHz 网络，隐藏网络请手填名称。</p>
       </div>
       <div id="scanlist"></div>
       <div class="row">
-        <div class="main"><b>网络名称</b><div class="ctl"><input type="text" id="newssid" maxlength="32" placeholder="SSID" aria-label="网络名称"></div></div>
+        <div class="main"><b id="ssid-label" data-en="Network name">网络名称</b><div class="ctl"><input type="text" id="newssid" maxlength="32" placeholder="SSID" aria-labelledby="ssid-label"></div></div>
       </div>
       <div class="row">
-        <div class="main"><b>密码</b><div class="ctl"><input type="password" id="newpwd" maxlength="63" placeholder="留空表示无密码" aria-label="密码"><button class="btn primary" id="addnet">保存并连接</button></div></div>
-        <p class="desc">保存后立即尝试连接；连不上就退回当前网络，但记录保留。</p>
+        <div class="main"><b id="pwd-label" data-en="Password">密码</b><div class="ctl"><input type="password" id="newpwd" maxlength="63" placeholder="留空表示无密码" aria-labelledby="pwd-label"><button class="btn primary" id="addnet" data-en="Save and connect">保存并连接</button></div></div>
+        <p class="desc" data-en="If the connection fails, the device keeps the new entry and tries other saved networks.">保存后立即尝试连接；失败时保留记录，尝试其他已保存的网络。</p>
       </div>
       <div class="status" id="nstatus"></div>
     </div>
-    <p class="note">附近没有能连上的已保存网络时，设备会开热点 <b id="apname">envmon-setup</b>，手机连上后打开 192.168.4.1 就是本页。</p>
+    <p class="note"><span data-en="If no saved network works, join the open hotspot">已保存的网络都连不上时，连接开放热点</span> <b id="apname">envmon-setup</b><span data-en=" and open 192.168.4.1. Anyone on the hotspot can change settings and upload firmware.">，打开 192.168.4.1 即可配网。连上热点的人都能修改设置和上传固件。</span></p>
   </section>
 
   <div class="toast" id="toast"></div>
 </main>
 
+<script>@LANG_JS@</script>
 <script>
 (function () {
-  const $ = (id) => document.getElementById(id);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const pad2 = (n) => String(n).padStart(2, '0');
 
   // ---- 请求：读 2 秒超时、写 10 秒，非 2xx 抛出服务端给的原因
   async function request(url, body) {
@@ -354,7 +365,7 @@
     try {
       const r = await fetch(url, { method: body === undefined ? 'GET' : 'POST', body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)), cache: 'no-store', signal: ctl.signal });
       const text = await r.text();
-      if (!r.ok) throw new Error(text || r.statusText);
+      if (!r.ok) throw new Error(apiError(text || r.statusText));
       return text;
     } finally {
       clearTimeout(timer);
@@ -372,12 +383,6 @@
     });
   });
 
-  let toastTimer;
-  function toast(msg) {
-    const t = $('toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
-  }
-
   // ---- 数字滚动到新值
   function setNum(el, target, decimals) {
     if (target == null) { el.textContent = '—'; el._v = null; return; }
@@ -393,52 +398,40 @@
   // ---- 档位：二氧化碳单边，温湿度双边舒适区（GB/T 18883-2022，分季节）；正常状态一律白色
   const C = { ok: 'var(--ink)', fair: 'var(--fair)', high: 'var(--high)', bad: 'var(--bad)', muted: 'var(--muted)' };
   const ZONES = { summer: { t: [22, 28], h: [40, 80] }, winter: { t: [16, 24], h: [30, 60] } };
-  let season = 'auto';
-  function zone() {
-    if (season !== 'auto') return ZONES[season];
-    const m = new Date().getMonth() + 1;
-    return m >= 5 && m <= 10 ? ZONES.summer : ZONES.winter;
-  }
+  let season = 'auto', autoSeason = seasonAt(Date.now());
+  const zone = () => ZONES[season === 'auto' ? autoSeason : season];
   function co2State(v) {
-    if (v < 800) return ['良好', C.ok];
-    if (v < 1000) return ['一般', C.fair];
-    if (v < 1500) return ['偏高', C.high];
-    return ['请通风', C.bad];
+    if (v < 800) return [t('良好', 'Good'), C.ok];
+    if (v < 1000) return [t('一般', 'Fair'), C.fair];
+    if (v < 1500) return [t('偏高', 'High'), C.high];
+    return [t('请通风', 'Ventilate'), C.bad];
   }
   // 温度：冷端蓝、热端暖色；湿度：干端暖色、湿端蓝。舒适都是白
   const TEMP_COLORS = ['var(--cold)', 'var(--cool)', C.ok, C.fair, C.high];
   const RH_COLORS = [C.high, C.fair, C.ok, 'var(--cool)', 'var(--cold)'];
-  function tempState(v) {
-    const [lo, hi] = zone().t;
-    if (v < lo - 2) return ['偏冷', TEMP_COLORS[0]];
-    if (v < lo) return ['稍冷', TEMP_COLORS[1]];
-    if (v <= hi) return ['舒适', TEMP_COLORS[2]];
-    if (v <= hi + 2) return ['稍热', TEMP_COLORS[3]];
-    return ['偏热', TEMP_COLORS[4]];
-  }
-  function rhState(v) {
-    const [lo, hi] = zone().h;
-    if (v < lo - 10) return ['太干', RH_COLORS[0]];
-    if (v < lo) return ['偏干', RH_COLORS[1]];
-    if (v <= hi) return ['舒适', RH_COLORS[2]];
-    if (v <= hi + 10) return ['偏湿', RH_COLORS[3]];
-    return ['太湿', RH_COLORS[4]];
+  const TEMP_WORDS = t(['偏冷', '稍冷', '舒适', '稍热', '偏热'], ['Cold', 'Cool', 'Comfortable', 'Warm', 'Hot']);
+  const RH_WORDS = t(['太干', '偏干', '舒适', '偏湿', '太湿'], ['Too dry', 'Dry', 'Comfortable', 'Humid', 'Too humid']);
+  function comfortState(v, [lo, hi], margin, words, colors) {
+    if (v == null) return ['—', C.muted];
+    const band = v < lo - margin ? 0 : v < lo ? 1 : v <= hi ? 2 : v <= hi + margin ? 3 : 4;
+    return [words[band], colors[band]];
   }
   const pct = (v, lo, hi) => (Math.min(Math.max((v - lo) / (hi - lo), 0), 1) * 100) + '%';
   // 温度轨道 = 舒适区两边各留 6 °C；湿度轨道 0–100。标注的是舒适区边界，不是轨道两端
-  function tempTrack() { const [lo, hi] = zone().t; return [lo - 6, hi + 6]; }
+  function tempTrack([lo, hi]) { return [lo - 6, hi + 6]; }
   // 轨道五段，颜色和状态词一一对应，舒适段用 --zone
   function bands(lo, hi, margin, tlo, thi, colors) {
     const c = colors.map((x, i) => i === 2 ? 'var(--zone)' : x), p = (v) => pct(v, tlo, thi);
     return 'linear-gradient(90deg, ' + c[0] + ' 0 ' + p(lo - margin) + ', ' + c[1] + ' ' + p(lo - margin) + ' ' + p(lo) + ', ' + c[2] + ' ' + p(lo) + ' ' + p(hi) + ', ' + c[3] + ' ' + p(hi) + ' ' + p(hi + margin) + ', ' + c[4] + ' ' + p(hi + margin) + ' 100%)';
   }
   function drawZones() {
-    const z = zone(), [tlo, thi] = tempTrack();
+    const z = zone(), [tlo, thi] = tempTrack(z.t);
     $('ttrack').style.background = bands(z.t[0], z.t[1], 2, tlo, thi, TEMP_COLORS);
     $('tlab').innerHTML = z.t.map((v) => '<span style="left:' + pct(v, tlo, thi) + '">' + v + '</span>').join('');
     $('htrack').style.background = bands(z.h[0], z.h[1], 10, 0, 100, RH_COLORS);
     $('hlab').innerHTML = z.h.map((v) => '<span style="left:' + v + '%">' + v + '</span>').join('');
-    $('zonecap').textContent = (z === ZONES.summer ? '夏季' : '冬季') + ' ' + z.t[0] + '–' + z.t[1] + ' °C，' + z.h[0] + '–' + z.h[1] + '%';
+    const name = z === ZONES.summer ? t('夏季', 'Summer') : t('冬季', 'Winter');
+    $('zonecap').textContent = `${name} ${z.t.join('–')} °C · ${z.h.join('–')}%`;
   }
 
   function show(tile, stateEl, state) {
@@ -450,26 +443,26 @@
   function render(r) {
     latest = r;
     if (r.co2_sensor !== calibration.model) { delete calibration.model; $('frc').value = ''; }
-    $('co2Sensor').textContent = r.co2_sensor ?? '未识别';
-    $('tempRhSensor').textContent = r.temp_rh_sensor && r.temp_rh_sensor === r.co2_sensor ? r.co2_sensor + ' 内置' : r.temp_rh_sensor ?? '未识别';
+    const missing = t('未识别', 'Not detected');
+    $('co2Sensor').textContent = r.co2_sensor ?? missing;
+    $('tempRhSensor').textContent = r.temp_rh_sensor && r.temp_rh_sensor === r.co2_sensor ? r.co2_sensor + t(' 内置', ' (built-in)') : r.temp_rh_sensor ?? missing;
     $('heater').hidden = r.temp_rh_sensor !== 'SHT4x';
     const co2 = r.co2_ppm, tile = $('co2tile');
     tile.classList.toggle('nodata', co2 == null);
     setNum($('co2'), co2, 0);
     if (co2 == null) {
       tile.style.setProperty('--band', C.muted);
-      $('co2state').textContent = r.co2_sensor ? '等待读数' : '未接传感器'; $('co2mark').style.left = '0';
+      $('co2state').textContent = r.co2_sensor ? t('等待读数', 'Waiting') : t('未接传感器', 'No sensor'); $('co2mark').style.left = '0';
     } else {
       show(tile, $('co2state'), co2State(co2));
       $('co2mark').style.left = pct(co2, 400, 2000);
     }
     setNum($('temp'), r.temp_c, 1);
     setNum($('rh'), r.rh, 0);
-    // 温湿度缺失（传感器故障或加热后一分钟内）时状态词也清掉
-    const [tlo, thi] = tempTrack();
-    show($('ttile'), $('tstate'), r.temp_c == null ? ['—', C.muted] : tempState(r.temp_c));
+    const z = zone(), [tlo, thi] = tempTrack(z.t);
+    show($('ttile'), $('tstate'), comfortState(r.temp_c, z.t, 2, TEMP_WORDS, TEMP_COLORS));
     if (r.temp_c != null) $('tmark').style.left = pct(r.temp_c, tlo, thi);
-    show($('htile'), $('hstate'), r.rh == null ? ['—', C.muted] : rhState(r.rh));
+    show($('htile'), $('hstate'), comfortState(r.rh, z.h, 10, RH_WORDS, RH_COLORS));
     if (r.rh != null) $('hmark').style.left = pct(r.rh, 0, 100);
     // 露点：Magnus 公式；和气温差 3 °C 以内，冷表面会结露
     const has = r.temp_c != null && r.rh != null;
@@ -490,37 +483,30 @@
     const age = Math.round((Date.now() - lastOk) / 1000), link = $('link'), off = age >= 5;
     link.classList.toggle('offline', off);
     document.querySelectorAll('.tile').forEach((t) => t.classList.toggle('offline', off));
-    $('age').textContent = off ? '连接中断 · ' + age + ' 秒前' : '实时';
+    $('age').textContent = off ? t(`连接中断 · ${age} 秒前`, `Offline · ${age}s ago`) : t('实时', 'Live');
   }
 
   // ---- 状态：头部地址、固件页、网络页、对时
-  function fmtTime(sec) {
-    const d = new Date(sec * 1000);
-    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
-  }
-  function fmtUptime(s) {
-    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-    return (d ? d + ' 天 ' : '') + (d || h ? h + ' 小时 ' : '') + m + ' 分';
-  }
-  let timePushed = false;
+  let syncing = false;
   async function loadStatus() {
     let s;
     try { s = await getJSON('/api/status'); } catch (e) { return; }
-    // 没连上路由器时地址是热点的；热点名和固件里的规则一致：设备名 + "-setup"
-    const addr = s.ip ? s.name + '.local · ' + s.ip : s.ap ? '热点 ' + s.name + '-setup · 192.168.4.1' : '未连接';
-    $('addr').textContent = addr; $('netaddr').textContent = addr; $('apname').textContent = s.name + '-setup';
-    $('version').textContent = s.version; $('built').textContent = s.built; $('partition').textContent = s.partition;
-    $('devtime').textContent = fmtTime(s.time) + ' · ' + (s.time_source === 'sntp' ? '已对时（SNTP）' : s.time_source === 'browser' ? '已对时（手机校时）' : '未对时');
-    $('uptime').textContent = fmtUptime(s.uptime_s);
-    $('heap').textContent = Math.round(s.free_heap / 1024) + ' KB';
-    $('hist').textContent = '已存 ' + s.history_days + ' 天 · 剩余 ' + (s.history_max_days - s.history_days) + ' 天';
-    $('ssid').textContent = s.ssid || (s.ap ? '未连接，热点已开启' : '未连接');
-    $('rssi').textContent = s.rssi ? '−' + Math.abs(s.rssi) + ' dBm，' + (s.rssi > -60 ? '良好' : s.rssi > -70 ? '一般' : '弱') : '—';
-    $('nosync').hidden = s.time_source != null;
-    if (s.time_source == null && !timePushed) {
-      timePushed = true;
-      try { await request('/api/time', String(Math.floor(Date.now() / 1000))); toast('已用本机时间为设备校时'); loadStatus(); } catch (e) { timePushed = false; /* 下次状态刷新再试 */ }
+    if (s.time_source == null && !syncing) {
+      syncing = true;
+      const time = Math.floor(Date.now() / 1000);
+      try {
+        await request('/api/time', String(time));
+        s = {...s, time, time_source: 'browser'};
+        s = await getJSON('/api/status');
+      } catch (e) {
+        const msg = s.time_source ? t('已校时，刷新状态失败：', 'Clock set. Could not refresh status: ') : t('校时失败：', 'Clock sync failed: ');
+        toast(msg + e.message);
+      } finally { syncing = false; }
     }
+    showStatus(s);
+    const previous = zone();
+    if (s.time_source) autoSeason = seasonAt(s.time * 1000);
+    if (zone() !== previous) setSeason(season);
     return s;
   }
 
@@ -538,11 +524,7 @@
 
   // ---- 趋势
   let range = '1h', shown = [];
-  function xLabel(t) {
-    const d = new Date(t);
-    if (range !== '1h' && range !== '1d') return (d.getMonth() + 1) + '/' + d.getDate();
-    return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
-  }
+  const xLabel = ms => range === '1h' || range === '1d' ? fmtTime(ms / 1000).slice(11, 16) : fmtDay(ms / 1000);
   async function loadTrend() {
     let h;
     try { h = await getJSON('/api/history?range=' + range); } catch (e) { return; }
@@ -581,7 +563,7 @@
       c.querySelector('.grid').innerHTML = ticks.map((v) => '<line x1="0" x2="600" y1="' + yOf(v).toFixed(1) + '" y2="' + yOf(v).toFixed(1) + '" stroke="var(--line)" stroke-opacity="0.6" stroke-width="1" vector-effect="non-scaling-stroke"/>').join('');
       c.querySelector('.ylab').innerHTML = ticks.map((v) => '<span style="top:' + (yOf(v) / h2 * 100).toFixed(2) + '%">' + fmtTick(v) + '</span>').join('');
       c.querySelector('.cap b').textContent = fmt(vs[last]);
-      c.querySelector('.range').textContent = '最低 ' + fmt(lo) + ' · 最高 ' + fmt(hi);
+      c.querySelector('.range').textContent = t('最低 ', 'Min ') + fmt(lo) + t(' · 最高 ', ' · Max ') + fmt(hi);
       const xn = 4, xs = [];
       for (let i = 0; i <= xn; i++) xs.push(xLabel(shown[Math.round(i / xn * (n - 1))].t));
       c.querySelector('.x').innerHTML = xs.map((s) => '<span>' + s + '</span>').join('');
@@ -591,10 +573,7 @@
   // 光标：三张图共用时间轴，在任一张上移动都同步显示
   const charts = document.querySelectorAll('.chart');
   const units = { co2: 'ppm', temp: '°C', rh: '%RH' };
-  function tipTime(t) {
-    const d = new Date(t);
-    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
-  }
+  const tipTime = ms => fmtTime(ms / 1000).slice(5, 16);
   function hover(clientX, svg) {
     if (!shown.length) return;
     const box = svg.getBoundingClientRect();
@@ -608,7 +587,7 @@
       c.querySelector('.pt').style.display = p ? '' : 'none';
       if (p) { c.querySelector('.pt').setAttribute('cx', p[0]); c.querySelector('.pt').setAttribute('cy', p[1]); }
       const tip = c.querySelector('.tip');
-      tip.innerHTML = tipTime(shown[i].t) + ' · <b>' + (p ? fmt(c._vs[i]) : '无数据') + '</b> ' + (p ? units[key] : '');
+      tip.innerHTML = tipTime(shown[i].t) + ' · <b>' + (p ? fmt(c._vs[i]) : t('无数据', 'No data')) + '</b> ' + (p ? units[key] : '');
       const px = x / 600 * box.width;
       tip.style.left = ''; tip.style.right = '';
       if (px > box.width * 0.6) tip.style.right = (box.width - px + 10) + 'px'; else tip.style.left = (px + 10) + 'px';
@@ -637,12 +616,14 @@
   }
   async function loadSettings(calibrationOnly = false) {
     let s;
-    try { s = await getJSON('/api/settings'); } catch (e) { if (!calibrationOnly) toast('读取设置失败：' + e.message); return; }
+    try { s = await getJSON('/api/settings'); } catch (e) { if (!calibrationOnly) toast(t('读取设置失败：', 'Could not load settings: ') + e.message); return; }
     const c = s.scd30 ?? s.scd4x;
     if (c && c.model === latest?.co2_sensor) {
       calibration.model = c.model;
       $('asc').setAttribute('aria-checked', c.asc); $('alt').max = s.scd30 ? 5000 : 3000; $('alt').value = c.altitude_m;
-      $('ascDesc').textContent = s.scd30 ? '开启后需连续通电 7 天、每天至少 1 小时接触室外空气。' : '默认每周需接触约 400 ppm 的新鲜空气至少 3 分钟，每次连续运行至少 4 小时。修改设置会重启测量。';
+      $('ascDesc').textContent = s.scd30
+        ? t('开启后需连续通电 7 天、每天至少 1 小时接触室外空气。', 'Keep powered for 7 days with at least 1 hour of outdoor air each day.')
+        : t('默认每周需接触约 400 ppm 的新鲜空气至少 3 分钟，每次连续运行至少 4 小时。修改设置会重启测量。', 'By default, expose to fresh air (about 400 ppm) for at least 3 minutes weekly. Run for at least 4 hours at a time. Changing settings restarts measurement.');
     } else delete calibration.model;
     if (calibrationOnly) return;
     ['on', 'flip', 'invert'].forEach((k) => $(k).setAttribute('aria-checked', s.screen[k]));
@@ -651,23 +632,25 @@
     setSeason(s.season);
   }
   async function saveSettings(patch, done) {
-    try { const s = JSON.parse(await request('/api/settings', patch)); toast(done); return s; } catch (e) { toast('保存失败：' + e.message); loadSettings(); }
+    try { const s = JSON.parse(await request('/api/settings', patch)); toast(done); return s; } catch (e) { toast(t('保存失败：', 'Could not save: ') + e.message); loadSettings(); }
   }
   document.querySelectorAll('#seasons button').forEach((b) => b.addEventListener('click', async () => {
-    const s = await saveSettings({ season: b.dataset.season }, '舒适区已更新');
+    const s = await saveSettings({ season: b.dataset.season }, t('舒适区已更新', 'Comfort ranges updated'));
     if (s) setSeason(s.season);
   }));
   $('asc').addEventListener('click', async () => {
     const on = $('asc').getAttribute('aria-checked') !== 'true';
-    const s = await saveSettings({ co2_sensor: calibration.model, asc: on }, on ? '自动校准已开启' : '自动校准已关闭');
+    const s = await saveSettings({ co2_sensor: calibration.model, asc: on }, on ? t('自动校准已开启', 'Auto calibration on') : t('自动校准已关闭', 'Auto calibration off'));
     const c = s && (s.scd30 ?? s.scd4x);
     if (c && c.model === calibration.model) $('asc').setAttribute('aria-checked', c.asc);
   });
   $('altbtn').addEventListener('click', () => {
     const alt = $('alt');
-    if (alt.reportValidity()) saveSettings({ co2_sensor: calibration.model, altitude_m: alt.valueAsNumber }, '海拔已保存');
+    if (alt.reportValidity()) saveSettings({ co2_sensor: calibration.model, altitude_m: alt.valueAsNumber }, t('海拔已保存', 'Altitude saved'));
   });
-  [['on', '屏幕已点亮', '屏幕已熄灭'], ['flip', '已旋转 180°', '已转回来'], ['invert', '已反转颜色', '已恢复颜色']].forEach(([k, onMsg, offMsg]) => {
+  [['on', t('屏幕已点亮', 'Screen on'), t('屏幕已熄灭', 'Screen off')],
+   ['flip', t('已旋转 180°', 'Rotated 180°'), t('已转回来', 'Rotation reset')],
+   ['invert', t('已反转颜色', 'Colors inverted'), t('已恢复颜色', 'Colors restored')]].forEach(([k, onMsg, offMsg]) => {
     $(k).addEventListener('click', async () => {
       const on = $(k).getAttribute('aria-checked') !== 'true';
       const s = await saveSettings({ [k]: on }, on ? onMsg : offMsg);
@@ -676,117 +659,129 @@
   });
   ['brightness', 'night_brightness'].forEach((k) => {
     $(k).addEventListener('input', () => { $(k + 'v').textContent = $(k).value + '%'; });
-    $(k).addEventListener('change', () => saveSettings({ [k]: Number($(k).value) }, '亮度已保存'));
+    $(k).addEventListener('change', () => saveSettings({ [k]: Number($(k).value) }, t('亮度已保存', 'Brightness saved')));
   });
   ['night_from', 'night_to'].forEach((k) => $(k).addEventListener('change', async () => {
     const from = $('night_from').valueAsNumber, to = $('night_to').valueAsNumber;
     if (!(from >= 0 && from <= 23 && to >= 0 && to <= 23)) { loadSettings(); return; } // 清空或越界就退回设备上的值
-    const s = await saveSettings({ night_from: from, night_to: to }, '夜间时段已保存');
+    const s = await saveSettings({ night_from: from, night_to: to }, t('夜间时段已保存', 'Night hours saved'));
     if (s) { $('night_from').value = s.screen.night_from; $('night_to').value = s.screen.night_to; }
   }));
   $('frcbtn').addEventListener('click', async () => {
     const co2_sensor = calibration.model, ppm = $('frc').valueAsNumber;
-    if (!$('frc').reportValidity() || !confirm('用 ' + ppm + ' ppm 作为参考值校准 ' + co2_sensor + '？这会改写校准参数。')) return;
-    try { await request('/api/co2/frc', { co2_sensor, ppm }); toast('已校准'); } catch (e) { toast('校准失败：' + e.message); }
+    if (!$('frc').reportValidity() || !confirm(t(`用 ${ppm} ppm 作为参考值校准 ${co2_sensor}？这会改写校准参数。`, `Calibrate ${co2_sensor} against ${ppm} ppm? This overwrites the calibration parameters.`))) return;
+    try { await request('/api/co2/frc', { co2_sensor, ppm }); toast(t('已校准', 'Calibrated')); } catch (e) { toast(t('校准失败：', 'Calibration failed: ') + e.message); }
   });
   $('heat').addEventListener('click', async () => {
-    $('heat').disabled = true; $('heat').textContent = '加热中…';
-    try { await request('/api/sht4x/heat', ''); toast('加热完成，一分钟后恢复温湿度'); } catch (e) { toast('加热失败：' + e.message); }
-    $('heat').disabled = false; $('heat').textContent = '加热 1 秒';
+    const heat = $('heat'), label = heat.textContent;
+    heat.disabled = true; heat.textContent = t('加热中…', 'Heating…');
+    try { await request('/api/sht4x/heat', ''); toast(t('加热完成，一分钟后恢复温湿度', 'Heated. Readings resume in one minute.')); } catch (e) { toast(t('加热失败：', 'Heating failed: ') + e.message); }
+    heat.disabled = false; heat.textContent = label;
   });
 
   // ---- 网络：列表来自 /api/wifi；连接是异步的，发出请求后轮询到设备空闲为止
-  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const fmtDay = (sec) => { const d = new Date(sec * 1000); return (d.getMonth() + 1) + '/' + d.getDate(); };
-  let wifi = null, busy = false;
+  // 切换语言会重载页面，不能中断配网跟踪或升级后的分区核对。
+  function setBusy(busy) {
+    language.disabled = $('addnet').disabled = $('pick').disabled = busy;
+    $('flash').disabled = busy || !$('file').files.length;
+  }
+  let wifi = null;
   async function loadWifi() {
     try { wifi = await getJSON('/api/wifi'); } catch (e) { return null; }
-    // 正在用的（已连接或连接中）不给连接和删除按钮，固件也会拒绝
-    $('saved').innerHTML = wifi.saved.map((n, i) => { const inUse = n.connected || n.ssid === wifi.target; return '<div class="net"><div><b>' + esc(n.ssid) + '</b><div class="sub">' +
-      (n.connected ? '已连接' : inUse ? '连接中…' : n.last ? '上次连接 ' + fmtDay(n.last) : '还没连上过') + '</div></div><div class="ctl">' +
-      (inUse ? '' : '<button class="btn" data-conn="' + i + '">连接</button><button class="btn" data-del="' + i + '">删除</button>') + '</div></div>'; }).join('') ||
-      '<p class="note">还没有保存的网络。</p>';
+    showNetworks(wifi);
     return wifi;
   }
-  // 切网时本页可能跟着断线：设备换到别的网络、或热点在连上后关闭，所以结果要写在页面上而不只是提示条
-  async function waitConnect(ssid) {
-    const st = $('nstatus'), viaAp = wifi && wifi.ap, deadline = Date.now() + 45000;
-    busy = true; $('addnet').disabled = true;
-    st.className = 'status'; st.textContent = '正在连接 ' + ssid + '…';
-    let w = null;
+  async function connect(ssid, save) {
+    setBusy(true);
+    try {
+      if (save) {
+        await request('/api/wifi', {ssid, password: $('newpwd').value});
+        $('newssid').value = ''; $('newpwd').value = '';
+      } else await request('/api/wifi/connect', {ssid});
+    } catch (e) {
+      setBusy(false);
+      return toast((save ? t('保存失败：', 'Could not save: ') : t('连接失败：', 'Connection failed: ')) + e.message);
+    }
+    // 切网时本页可能跟着断线，回连指引不能只用短暂的提示条。
+    const st = $('nstatus'), deadline = Date.now() + 45000;
+    st.className = 'status'; st.textContent = t('正在连接 ', 'Connecting to ') + ssid + '…';
+    let w = null, viaAp = wifi?.ap;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 1000));
       w = await loadWifi();
+      viaAp = viaAp || w?.ap;
       if (w && !w.target) break;
-      if (w && w.target !== ssid) st.textContent = '连不上 ' + ssid + '，正在退回 ' + w.target + '…';
+      if (w && w.target !== ssid) st.textContent = t(`连不上 ${ssid}，正在尝试 ${w.target}…`, `Could not join ${ssid}. Trying ${w.target}…`);
       w = null;
     }
-    const s = await loadStatus(), cur = w && w.saved.find((n) => n.connected), name = s ? s.name : 'envmon';
-    st.className = 'status err';
-    if (!w) st.textContent = '设备没有响应。如果它已连上 ' + ssid + '，请把手机连到该网络后打开 ' + name + '.local。';
-    else if (cur && cur.ssid === ssid) { st.className = 'status ok'; st.textContent = '已连接到 ' + ssid + (s && s.ip ? '，地址 ' + s.ip : '') + (viaAp ? '。热点即将关闭，请把手机连回 ' + ssid + ' 后打开 ' + name + '.local。' : '。'); }
-    else if (cur) st.textContent = '连不上 ' + ssid + '，已退回 ' + cur.ssid + '。';
-    else st.textContent = '连不上 ' + ssid + '，附近也没有别的已保存网络，热点 ' + name + '-setup 已开启。';
-    busy = false; $('addnet').disabled = false;
+    const result = connectionResult(ssid, w, await loadStatus(), viaAp);
+    st.className = result.ok ? 'status ok' : 'status err';
+    st.textContent = result.message;
+    setBusy(false);
   }
   $('saved').addEventListener('click', async (e) => {
+    if ($('addnet').disabled) return;
     const d = e.target.dataset;
-    if (busy || !wifi) return;
     if (d.del != null) {
-      try { await request('/api/wifi/delete', { ssid: wifi.saved[d.del].ssid }); toast('已删除'); loadWifi(); } catch (e) { toast('删除失败：' + e.message); }
-    } else if (d.conn != null) {
-      const ssid = wifi.saved[d.conn].ssid;
-      try { await request('/api/wifi/connect', { ssid }); } catch (e) { toast('连接失败：' + e.message); return; }
-      waitConnect(ssid);
-    }
+      try { await request('/api/wifi/delete', { ssid: wifi.saved[d.del].ssid }); toast(t('已删除', 'Network deleted')); loadWifi(); } catch (e) { toast(t('删除失败：', 'Could not delete: ') + e.message); }
+    } else if (d.conn != null) connect(wifi.saved[d.conn].ssid, false);
   });
   $('scan').addEventListener('click', async () => {
-    $('scan').disabled = true; $('scan').textContent = '扫描中…';
+    const scan = $('scan'), label = scan.textContent;
+    scan.disabled = true; scan.textContent = t('扫描中…', 'Scanning…');
     try {
       const found = JSON.parse(await request('/api/wifi/scan', ''));
-      $('scanlist').innerHTML = found.map((f) => '<div class="net pick" data-ssid="' + esc(f.ssid) + '"><b>' + esc(f.ssid) + '</b><span class="rssi">' + f.rssi + ' dBm</span></div>').join('') || '<p class="note">没扫到网络。</p>';
-    } catch (e) { toast('扫描失败：' + e.message); }
-    $('scan').disabled = false; $('scan').textContent = '扫描';
+      $('scanlist').innerHTML = found.map((f) => '<div class="net pick" data-ssid="' + esc(f.ssid) + '"><b>' + esc(f.ssid) + '</b><span class="rssi">' + f.rssi + ' dBm</span></div>').join('') || `<p class="note">${t('没扫到网络。', 'No networks found.')}</p>`;
+    } catch (e) { toast(t('扫描失败：', 'Scan failed: ') + e.message); }
+    scan.disabled = false; scan.textContent = label;
   });
   $('scanlist').addEventListener('click', (e) => { const n = e.target.closest('[data-ssid]'); if (n) { $('newssid').value = n.dataset.ssid; $('newpwd').focus(); } });
-  $('addnet').addEventListener('click', async () => {
+  $('addnet').addEventListener('click', () => {
     const ssid = $('newssid').value.trim();
-    if (!ssid) { toast('先填网络名称'); return; }
-    if (busy) return;
-    try { await request('/api/wifi', { ssid, password: $('newpwd').value }); } catch (e) { toast('保存失败：' + e.message); return; }
-    $('newssid').value = ''; $('newpwd').value = '';
-    waitConnect(ssid);
+    if (!ssid) return toast(t('先填网络名称', 'Enter the network name first'));
+    connect(ssid, true);
   });
 
   // ---- 固件更新
   $('pick').addEventListener('click', () => $('file').click());
   $('file').addEventListener('change', () => {
     const f = $('file').files[0];
-    $('fname').textContent = f ? f.name + ' · ' + (f.size / 1048576).toFixed(2) + ' MB' : '未选择';
+    $('fname').textContent = f ? f.name + ' · ' + (f.size / 1048576).toFixed(2) + ' MB' : t('未选择', 'No file selected');
     $('flash').disabled = !f;
   });
-  $('flash').addEventListener('click', () => {
+  $('flash').addEventListener('click', async () => {
     const f = $('file').files[0], st = $('ostatus'), bar = $('prog');
     if (!f) return;
-    $('flash').disabled = true; st.className = 'status'; st.textContent = '上传中…'; bar.style.width = '0';
+    setBusy(true);
+    function finish(ok, message) {
+      st.className = ok ? 'status ok' : 'status err'; st.textContent = message;
+      setBusy(false); bar.style.width = '0';
+    }
+    const before = await loadStatus();
+    if (!before) return finish(false, t('无法读取运行分区，未上传。', 'Could not read the running partition. Upload not started.'));
+    st.className = 'status'; st.textContent = t('上传中…', 'Uploading…');
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/ota');
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.style.width = (e.loaded / e.total * 100) + '%'; };
-    xhr.onerror = () => { st.className = 'status err'; st.textContent = '上传失败：连接中断'; $('flash').disabled = false; };
-    xhr.onload = async () => {
-      if (xhr.status !== 200) { st.className = 'status err'; st.textContent = '上传失败：' + xhr.responseText; $('flash').disabled = false; return; }
-      st.textContent = '写入完成，设备正在重启，等待它回来…';
+    // 只限制无进展的等待时间，慢速上传仍可继续。
+    const watchdog = () => setTimeout(() => xhr.abort(), 30000);
+    let timer = watchdog();
+    xhr.upload.onprogress = (e) => {
+      clearTimeout(timer); timer = watchdog();
+      if (e.lengthComputable) bar.style.width = (e.loaded / e.total * 100) + '%';
+    };
+    xhr.onloadend = async () => {
+      clearTimeout(timer);
+      if (xhr.status && xhr.status !== 200) return finish(false, t('上传失败：', 'Upload failed: ') + apiError(xhr.responseText));
+      st.textContent = xhr.status ? t('写入完成，等待设备重启…', 'Written. Waiting for restart…') : t('连接中断，正在核对运行分区…', 'Connection lost. Checking the running partition…');
       const deadline = Date.now() + 60000;
-      let s = null;
       while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 2000));
-        s = await loadStatus();
-        if (s && s.uptime_s < 60) break;
-        s = null;
+        await new Promise(r => setTimeout(r, 2000));
+        const s = await loadStatus();
+        if (!s || s.partition === before.partition) continue;
+        const running = t(`已启动 ${s.version}，运行分区 ${s.partition}。`, `Running ${s.version} on ${s.partition}.`);
+        return finish(true, running + t('只有在新固件首次通过 Wi-Fi 取得 IP 前复位，才会回滚。', ' A reset rolls back the update only before the new firmware first gets an IP address over Wi-Fi.'));
       }
-      st.className = s ? 'status ok' : 'status err';
-      st.textContent = s ? '已更新到 ' + s.version + '，运行分区 ' + s.partition + '。' : '设备没有回来，请检查串口或电源。';
-      $('flash').disabled = false; bar.style.width = '0';
+      finish(false, t('未能确认升级结果，请先检查版本和运行分区再重试。', 'Update not verified. Check the version and running partition before retrying.'));
     };
     xhr.send(f);
   });

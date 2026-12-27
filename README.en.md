@@ -23,7 +23,7 @@ An ESP32-C3 monitor for CO₂, temperature and relative humidity. It shows readi
 - **SHT4x**: SHT40, SHT41, SHT43 and SHT45.
 - **SHT3x-DIS**: digital I²C versions of SHT30, SHT31, SHT33 and SHT35. The analog SHT3x-ARP is not supported.
 
-The CO₂ module can also measure temperature and humidity, but self-heating can affect the readings. The firmware prefers a separate temperature and humidity sensor when available. **Settings (设置)** shows which sensor is in use. For SHT sensors it shows the family name only.
+The CO₂ module can also measure temperature and humidity, but self-heating can affect the readings. The firmware prefers a separate temperature and humidity sensor when available. **Settings** shows which sensor is in use. For SHT sensors it shows the family name only.
 
 ![A breadboard monitor displaying CO₂, temperature and humidity. From left to right: SHT41, SCD30, ST7789 and an ESP32-C3 development board.](docs/breadboard.jpg)
 
@@ -76,24 +76,20 @@ Both sensor types support hot swapping. The log shows `nan` until the first vali
 **The setup hotspot is open and the HTTP API has no authentication. Anyone who can reach the device, including over the hotspot, can change settings and upload firmware.** Use it only on trusted networks and keep it off the public internet.
 
 1. On first boot, if you haven't preset Wi-Fi credentials, connect your phone to `envmon-setup` and open <http://192.168.4.1/>.
-2. In **Network (网络)**, scan for or enter the name of your 2.4 GHz network, enter the password and tap **Save and connect (保存并连接)**.
+2. The page follows your browser language. Select **English** or **简体中文** at the top right to switch. In **Network**, scan for or enter the name of your 2.4 GHz network, enter the password and tap **Save and connect**.
 3. Once the device connects, rejoin the same network on your phone and open <http://envmon.local/>. If the hostname doesn't resolve, press BOOT briefly to open the system page on the display and use the IP address shown there.
 
 ## Everyday use
 
-**Display.** The home page shows the time, CO₂, temperature and humidity. The system page shows network details, firmware version, uptime, free memory, days of history and the clock source. Press BOOT briefly to switch pages. Hold for 0.5 seconds to turn the screen off and press again to wake it. In **Settings (设置)** you can turn the screen on or off, set day and night brightness, rotate it 180° and toggle color inversion (on by default).
+**Display.** The home page shows the time, CO₂, temperature and humidity. The system page shows network details, firmware version, uptime, free memory, days of history and the clock source. Press BOOT briefly to switch pages. Hold for 0.5 seconds to turn the screen off and press again to wake it. In **Settings** you can turn the screen on or off, set day and night brightness, rotate it 180° and toggle color inversion (on by default).
 
-**Web interface.** **Readings (读数)** shows the dew point, 24-hour highs and lows, and historical trends. The device syncs its clock via SNTP (`ntp.aliyun.com`, `cn.pool.ntp.org`) or uses the browser clock when offline. The device time zone is fixed at UTC+8. After clock sync, the device stores one-minute averages in littlefs on the `storage` partition (10 bytes per record). Each day has its own file. You can view up to 50 days of history.
+**Web interface.** The **Readings** tab shows the dew point, 24-hour highs and lows, and historical trends. The device syncs its clock via SNTP (`ntp.aliyun.com`, `cn.pool.ntp.org`) or uses the browser clock when offline. The display, web interface and night brightness schedule use UTC+8 regardless of language. After clock sync, the device stores one-minute averages in littlefs on the `storage` partition (10 bytes per record). It keeps up to 50 daily files, with each day starting at midnight UTC.
 
 **Bluetooth.** The device name defaults to `envmon`. It sends a non-connectable, unencrypted [BTHome v2](https://bthome.io/format/) advertisement every second, omitting missing readings. Home Assistant can receive these broadcasts through its BTHome integration.
 
 **Wi-Fi.** The device stores up to five networks in NVS. At startup or after a disconnect, it connects directly if there's only one saved network. Otherwise it tries visible networks in descending signal strength, then the ones it couldn't find. A network selected in the web interface takes priority. On authentication timeout or failure (reason 2 or 202), it retries once within the same 15-second window. If all networks fail, it opens the setup hotspot and retries every 30 seconds. The hotspot closes 10 seconds after the device connects.
 
-**Firmware updates.** In **Firmware (固件)**, upload [ota.bin](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest/download/ota.bin) or your own `build/esp32c3-envmon.bin`, **not `factory.bin`**. The new firmware confirms the update only after it obtains an IP address over Wi-Fi. Resetting the device before confirmation rolls it back to the previous firmware.
-
-Mobile web interface with sample data:
-
-![Readings and trends (top left), sensor and display settings (top right), firmware updates (bottom left) and Wi-Fi networks (bottom right).](docs/webui.png)
+**Firmware updates.** In **Firmware (固件)**, upload [ota.bin](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest/download/ota.bin) or your own `build/esp32c3-envmon.bin`, **not `factory.bin`**. The new firmware confirms the update only after it obtains an IP address over Wi-Fi. A failed connection alone does not trigger a rollback. Resetting before confirmation does. If the upload connection drops, check the version and running partition before retrying.
 
 ## HTTP API
 
@@ -220,7 +216,7 @@ pinplan scan board.yaml .
 | `devtime`, `history` | SNTP and browser clock sync, history storage and queries |
 | `comfort` | Season selection and comfort ranges |
 | `display` | ST7789 driver, home and system pages, button handling |
-| `webui` | HTTP API and web interface; `EMBED_FILES` embeds the HTML and digit font in the firmware |
+| `webui` | HTTP API and web interface. CMake inlines `lang.js` into the HTML, then embeds the page and digit font in the firmware with `EMBED_FILES` |
 
 ### Display fonts
 
