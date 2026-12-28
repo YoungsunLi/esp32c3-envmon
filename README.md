@@ -4,12 +4,12 @@
 
 [![MCU: ESP32-C3](https://img.shields.io/badge/MCU-ESP32--C3-E7352C?logo=espressif&logoColor=white)](https://www.espressif.com/zh-hans/products/socs/esp32-c3)
 [![ESP-IDF: v6.1.1](https://img.shields.io/badge/ESP--IDF-v6.1.1-00979D)](https://docs.espressif.com/projects/esp-idf/zh_CN/v6.1.1/esp32c3/index.html)
-[![BTHome: v2](https://img.shields.io/badge/BTHome-v2-0082FC?logo=bluetooth&logoColor=white)](https://bthome.io/format/)
+[![Home Assistant: BTHome v2 + REST](https://img.shields.io/badge/Home_Assistant-BTHome_v2_%2B_REST-0077B6?logo=homeassistant&logoColor=white)](#home-assistant)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4CAF50)](LICENSE)
 [![CI](https://github.com/YoungsunLi/esp32c3-envmon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/YoungsunLi/esp32c3-envmon/actions/workflows/ci.yml)
 [![最新固件](https://img.shields.io/github/v/release/YoungsunLi/esp32c3-envmon?label=固件)](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)
 
-基于 ESP32-C3 的 CO₂ 和温湿度监测仪。读数显示在 ST7789 屏幕上，同时通过蓝牙按 BTHome v2 格式广播。内置网页可查看历史趋势、校准传感器、配网和升级固件，无需云服务。
+基于 ESP32-C3 的 CO₂ 和温湿度监测仪，无需云服务。**屏幕可选**：只接开发板和传感器，就能在内置网页或 [Home Assistant](#home-assistant) 查看读数。网页还可查看历史趋势、校准传感器、配网和升级固件。
 
 ## 传感器兼容矩阵
 
@@ -38,7 +38,7 @@
 
 1. 断电接线。各模块共地，按模块规格供电。SHT4x 裸芯片供电不超过 3.6 V。
 2. **传感器（I²C）**：SCL 接 GPIO3，SDA 接 GPIO4。接两个模块时同名脚并联。总线为 3.3 V、100 kHz，检查模块自带的上拉，不要把总线拉到 5 V。
-3. **屏幕（SPI）**：240×280 ST7789 的 SCL、SDA 分别接 GPIO6（SCLK）、GPIO7（MOSI），CS、DC、RES、BLK 依次接 GPIO10、5、2、1。GPIO2 是启动引脚，板上要有上拉。照片中为 1.69 英寸圆角 IPS 屏。
+3. **屏幕（可选，SPI）**：240×280 ST7789 的 SCL、SDA 分别接 GPIO6（SCLK）、GPIO7（MOSI），CS、DC、RES、BLK 依次接 GPIO10、5、2、1。GPIO2 是启动引脚，板上要有上拉。照片中为 1.69 英寸圆角 IPS 屏。
 4. **按键**：开发板的 BOOT 键接在 GPIO9 时无需另接。外接按键接 GPIO9 和 GND，固件启用内部上拉。复位时按住会进入下载模式。
 
 | 模块 | I²C 地址 | 注意事项 |
@@ -86,7 +86,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 1. 首次启动且未预设 Wi-Fi 时，用手机连接 `envmon-setup`，打开 <http://192.168.4.1/>。
 2. 网页默认跟随浏览器语言，点右上角的「简体中文」或「English」切换。在「网络」页扫描或输入 2.4 GHz Wi-Fi 名称，填写密码，点「保存并连接」。
-3. 设备联网后，手机切回同一局域网，打开 <http://envmon.local/>。如果无法解析主机名，短按 BOOT 键翻到系统页，使用屏幕上的 IP 地址访问。
+3. 记下配网页显示的设备 IP 地址，手机切回同一局域网后用该地址访问。也可打开 <http://envmon.local/>。如需查找 IP 地址，可查看路由器的客户端列表，或短按 BOOT 键翻到屏幕的系统页。
 
 ## 日常使用
 
@@ -100,7 +100,7 @@ ST7789 模拟器截图（示例数据）：
 
 **时区**：在「设置 → 设备时区」选择城市或固定 UTC 偏移，默认 `UTC+08:00`。城市按固件内置规则自动切换夏令时，法规变化后可能需要更新固件。固定偏移全年不变。屏幕时钟、网页趋势、夜间亮度和自动换季都按设备当地时间计算，与浏览器时区和语言无关。切换时区不会改写历史记录。
 
-**蓝牙**：设备名默认为 `envmon`，每秒发送一次不可连接的 [BTHome v2](https://bthome.io/format/) 明文广播，缺失的读数不发送。在 Home Assistant 中先配置 [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/)，再到「设置 → 设备与服务」添加自动发现的 [BTHome](https://www.home-assistant.io/integrations/bthome/) 设备。无需蓝牙配对或给监测仪配网。
+**蓝牙**：设备名默认为 `envmon`，每秒发送一次不可连接的 [BTHome v2](https://bthome.io/format/) 明文广播，缺失的读数不发送。
 
 **Wi-Fi**：设备在 NVS 中保存最多 5 个网络。开机或掉线后，只有一个网络时直接连接；有多个时先按信号从强到弱尝试能搜到的网络，再尝试未搜到的网络。网页指定的网络优先尝试，失败后再试其余网络。认证超时或失败（原因码 2、202）时立即重试一次，两次共用该网络的 15 秒等待时间。全部失败则开启热点，每 30 秒重试，联网 10 秒后关闭热点。
 
@@ -109,6 +109,18 @@ ST7789 模拟器截图（示例数据）：
 手机网页预览（示例数据）：
 
 ![左上为读数和历史趋势，右上为传感器与屏幕设置，左下为固件升级，右下为 Wi-Fi 网络管理](docs/webui.png)
+
+## Home Assistant
+
+**蓝牙（BTHome）**：先配置 [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/)，再到「设置 → 设备与服务」添加自动发现的 [BTHome](https://www.home-assistant.io/integrations/bthome/) 设备。无需配对或给监测仪配网，但未配网时[开放热点](#首次配网)会一直开启。
+
+<img src="docs/home-assistant.png" width="800" alt="Home Assistant 的 BTHome 设备页，显示 CO₂ 浓度、湿度和温度">
+
+**局域网（REST，无需蓝牙）**：给监测仪[配网](#首次配网)后，使用内置的 [RESTful](https://www.home-assistant.io/integrations/rest/) 集成。示例每 10 秒请求一次 `/api/readings`，同时更新温度、湿度和 CO₂。缺测时只有对应实体显示为不可用。
+
+1. 将[示例配置](docs/home-assistant.yaml)合并到 `configuration.yaml`。已有 `rest:` 时，只追加其下的列表项。
+2. 将 `192.168.1.100` 换成监测仪的局域网 IP，建议在路由器上保留该地址。接入多台时，各实体的 `unique_id` 不能重复。
+3. 检查配置并重启 Home Assistant。
 
 ## HTTP 接口
 

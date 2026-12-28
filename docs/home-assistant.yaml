@@ -1,0 +1,25 @@
+rest:
+  - resource: http://192.168.1.100/api/readings
+    scan_interval: 10
+    sensor:
+      - name: Envmon Temperature
+        unique_id: envmon_temperature
+        value_template: "{{ value_json.temp_c }}"
+        availability: "{{ value_json.temp_c is number }}"
+        device_class: temperature
+        state_class: measurement
+        unit_of_measurement: "°C"
+      - name: Envmon Humidity
+        unique_id: envmon_humidity
+        value_template: "{{ value_json.rh }}"
+        availability: "{{ value_json.rh is number }}"
+        device_class: humidity
+        state_class: measurement
+        unit_of_measurement: "%"
+      - name: Envmon CO₂
+        unique_id: envmon_co2
+        value_template: "{{ value_json.co2_ppm }}"
+        availability: "{{ value_json.co2_ppm is number }}"
+        device_class: carbon_dioxide
+        state_class: measurement
+        unit_of_measurement: ppm

@@ -4,12 +4,12 @@
 
 [![MCU: ESP32-C3](https://img.shields.io/badge/MCU-ESP32--C3-E7352C?logo=espressif&logoColor=white)](https://www.espressif.com/en/products/socs/esp32-c3)
 [![ESP-IDF: v6.1.1](https://img.shields.io/badge/ESP--IDF-v6.1.1-00979D)](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/index.html)
-[![BTHome: v2](https://img.shields.io/badge/BTHome-v2-0082FC?logo=bluetooth&logoColor=white)](https://bthome.io/format/)
+[![Home Assistant: BTHome v2 + REST](https://img.shields.io/badge/Home_Assistant-BTHome_v2_%2B_REST-0077B6?logo=homeassistant&logoColor=white)](#home-assistant)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4CAF50)](LICENSE)
 [![CI](https://github.com/YoungsunLi/esp32c3-envmon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/YoungsunLi/esp32c3-envmon/actions/workflows/ci.yml)
 [![Latest firmware](https://img.shields.io/github/v/release/YoungsunLi/esp32c3-envmon?label=firmware)](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)
 
-An ESP32-C3 monitor for CO₂, temperature and relative humidity. It shows readings on an ST7789 display and broadcasts them over Bluetooth LE using BTHome v2. The built-in web interface lets you view trends, calibrate sensors, set up Wi-Fi and update the firmware. No cloud service is required.
+An ESP32-C3 monitor for CO₂, temperature and relative humidity. No cloud service required. **The display is optional.** With just the board and sensors, you can view readings in the built-in web interface or [Home Assistant](#home-assistant). The web interface also lets you view trends, calibrate sensors, set up Wi-Fi and update the firmware.
 
 ## Supported sensors
 
@@ -38,7 +38,7 @@ The default firmware requires an ESP32-C3 (chip revision v0.3 or later) with at 
 
 1. Disconnect power before wiring. Connect all grounds together and power each module according to its specifications. The bare SHT4x chip takes at most 3.6 V.
 2. **Sensors (I²C):** connect SCL to GPIO3 and SDA to GPIO4. Both sensors share these two lines. The bus runs at 100 kHz with 3.3 V logic. Check the pull-ups on each module: do not pull the bus up to 5 V.
-3. **Display (SPI):** on a 240×280 ST7789, connect SCL to GPIO6 (SCLK) and SDA to GPIO7 (MOSI). Connect CS, DC, RES and BLK to GPIO10, 5, 2 and 1 respectively. GPIO2 is a strapping pin and needs a pull-up on the board. The photo shows a 1.69-inch IPS display with rounded corners.
+3. **Display (optional, SPI):** on a 240×280 ST7789, connect SCL to GPIO6 (SCLK) and SDA to GPIO7 (MOSI). Connect CS, DC, RES and BLK to GPIO10, 5, 2 and 1 respectively. GPIO2 is a strapping pin and needs a pull-up on the board. The photo shows a 1.69-inch IPS display with rounded corners.
 4. **Button:** if your board has a BOOT button on GPIO9, use it. Otherwise wire a push button between GPIO9 and GND. The firmware enables the internal pull-up. Holding the button at reset enters download mode.
 
 | Module | I²C address | Notes |
@@ -86,7 +86,7 @@ Both sensor types support hot swapping. The log shows `nan` until the first vali
 
 1. On first boot, if you haven't preset Wi-Fi credentials, connect your phone to `envmon-setup` and open <http://192.168.4.1/>.
 2. The page follows your browser language. Select **English** or **简体中文** at the top right to switch. In **Network**, scan for or enter the name of your 2.4 GHz network, enter the password and tap **Save and connect**.
-3. Once the device connects, rejoin the same network on your phone and open <http://envmon.local/>. If the hostname doesn't resolve, press BOOT briefly to open the system page on the display and use the IP address shown there.
+3. Note the IP address shown on the setup page. Rejoin the same network on your phone and open that address or <http://envmon.local/>. You can also find the IP address in your router's client list or press BOOT briefly to see it on the display's system page.
 
 ## Everyday use
 
@@ -100,7 +100,7 @@ ST7789 emulator screenshots with sample data:
 
 **Time zone.** In **Settings → Device time zone**, choose a city or a fixed UTC offset (default `UTC+08:00`). Cities use daylight saving rules built into the firmware. Changes to local rules may require a firmware update. Fixed offsets stay the same all year. The display clock, web charts, night brightness and automatic season selection use device time, regardless of browser time zone or language. Changing the time zone does not rewrite history.
 
-**Bluetooth.** The device name defaults to `envmon`. It sends a non-connectable, unencrypted [BTHome v2](https://bthome.io/format/) advertisement every second, omitting missing readings. In Home Assistant, configure [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/), then go to **Settings → Devices & services** and add the discovered [BTHome](https://www.home-assistant.io/integrations/bthome/) device. The monitor needs neither Bluetooth pairing nor Wi-Fi for this.
+**Bluetooth.** The device name defaults to `envmon`. It sends a non-connectable, unencrypted [BTHome v2](https://bthome.io/format/) advertisement every second, omitting missing readings.
 
 **Wi-Fi.** The device stores up to five networks in NVS. At startup or after a disconnect, it connects directly if there's only one saved network. Otherwise it tries visible networks in descending signal strength, then the ones it couldn't find. A network selected in the web interface takes priority. On authentication timeout or failure (reason 2 or 202), it retries once within the same 15-second window. If all networks fail, it opens the setup hotspot and retries every 30 seconds. The hotspot closes 10 seconds after the device connects.
 
@@ -109,6 +109,18 @@ ST7789 emulator screenshots with sample data:
 Mobile web interface with sample data:
 
 ![Readings and trends (top left), sensor and display settings (top right), firmware updates (bottom left) and Wi-Fi networks (bottom right).](docs/webui.en.png)
+
+## Home Assistant
+
+**Bluetooth (BTHome).** Configure [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/), then go to **Settings → Devices & services** and add the discovered [BTHome](https://www.home-assistant.io/integrations/bthome/) device. The monitor needs neither pairing nor Wi-Fi, but its [open setup hotspot](#set-up-wi-fi) stays on until it connects to Wi-Fi.
+
+<img src="docs/home-assistant.png" width="800" alt="Home Assistant’s BTHome device page showing CO₂, humidity and temperature">
+
+**Local network (REST, no Bluetooth required).** [Connect the monitor to Wi-Fi](#set-up-wi-fi), then use the built-in [RESTful integration](https://www.home-assistant.io/integrations/rest/). The example makes one request to `/api/readings` every 10 seconds to update temperature, humidity and CO₂. A missing reading makes only the corresponding entity unavailable.
+
+1. Merge the [example configuration](docs/home-assistant.yaml) into `configuration.yaml`. If you already have a `rest:` section, append just the list item under it.
+2. Replace `192.168.1.100` with the monitor's local IP address. Consider reserving it on your router. For multiple monitors, give each entity a distinct `unique_id`.
+3. Check the configuration and restart Home Assistant.
 
 ## HTTP API
 
