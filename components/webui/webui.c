@@ -624,6 +624,7 @@ void webui_start(void)
         {.uri = "/api/ota", .method = HTTP_POST, .handler = on_ota},
     };
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.lru_purge_enable = true;
     cfg.max_uri_handlers = sizeof routes / sizeof routes[0];
     httpd_handle_t server;
     ESP_ERROR_CHECK(httpd_start(&server, &cfg));

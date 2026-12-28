@@ -136,13 +136,17 @@ class FirmwareTest(unittest.TestCase):
             time.sleep(0.25)
         self.fail(f"模拟器提前退出：{self.emu.returncode}")
 
+    def connection(self, *, ota=False):
+        return closing(HTTPConnection("127.0.0.1", self.port, timeout=15 if ota else 2))
+
     def api(self, path, data=None, *, status=200):
-        with closing(HTTPConnection("127.0.0.1", self.port, timeout=15 if path == "ota" else 2)) as conn:
+        ota = path == "ota"
+        with self.connection(ota=ota) as conn:
             conn.request("GET" if data is None else "POST", f"/api/{path}", data)
             try:
                 response = conn.getresponse()
             except (ConnectionError, TimeoutError) as error:
-                if path != "ota":
+                if not ota:
                     raise
                 # 重启可能截断响应，重发会覆盖原分区。
                 print(f"OTA 响应中断：{error!r}，检查启动分区")
@@ -330,6 +334,16 @@ class FirmwareTest(unittest.TestCase):
             # 新文件可读时清理可能还在进行，复位又会单独触发清理。
             self.wait_for("history?range=1h", t0=MIDNIGHT - 59 * 60, co2=[None] * 60)
             self.assertEqual(self.api("status")["history_days"], 50)
+
+    def test_webui_with_idle_connections(self):
+        # 旧浏览器可保留六条空闲连接，新页面还要另开连接下载字体。
+        with ExitStack() as stack:
+            for path in ["/api/readings"] * 6 + ["/", "/num.woff2"]:
+                conn = stack.enter_context(self.connection())
+                conn.request("GET", path)
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 200, path)
+                    self.assertTrue(response.read(), path)
 
     def test_ota_rollback_without_ip(self):
         self.upgrade_and_reset(ap=True, ip=None)
