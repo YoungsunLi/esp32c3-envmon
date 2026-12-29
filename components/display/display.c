@@ -21,15 +21,14 @@
 
 #define LONG_PRESS 25 // 20 ms 一次采样，0.5 s
 #define H_RES 240
-#define V_RES 280
 #define BUF_LINES 40 // 双缓冲共 38 KB
-// 语言单独存，升级和回滚时都能读原长度的屏幕配置。
+// 语言和屏高单独存，升级和回滚时都能读原长度的屏幕配置。
 #define SCREEN_BYTES offsetof(display_settings_t, english)
 
 static esp_lcd_panel_handle_t panel;
 static nvs_handle_t nvs;
 // settings 在 LVGL 任务（每秒的 on_tick）和 HTTP 任务（display_set）之间共享，读写都在 LVGL 锁里
-static display_settings_t settings = {.on = true, .brightness = 70, .night_brightness = 20, .night_from = 22, .night_to = 7, .invert = true};
+static display_settings_t settings = {.on = true, .brightness = 70, .night_brightness = 20, .night_from = 22, .night_to = 7, .invert = true, .height = 280};
 static bool lit; // 第一帧画完才开背光，不闪显存里的随机内容
 
 static bool is_night(void)
@@ -53,13 +52,22 @@ static void apply_backlight(void)
 static void apply_panel(void)
 {
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, settings.invert));
-    ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, settings.flip, settings.flip)); // 显存 320 行里可见的 280 行居中，翻转后偏移仍是 20
+    // 方屏用显存前 240 行，翻转后从另一端寻址；280 行屏居中。
+    int height = lv_display_get_vertical_resolution(NULL);
+    int gap = height == 240 ? (settings.flip ? 80 : 0) : (320 - height) / 2;
+    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel, 0, gap));
+    ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, settings.flip, settings.flip));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, settings.on));
     lv_obj_invalidate(lv_screen_active());
 }
 
 static void on_tick(lv_timer_t *timer)
 {
+    if (lv_display_get_vertical_resolution(NULL) != settings.height) {
+        lv_display_set_resolution(NULL, H_RES, settings.height);
+        apply_panel(); // esp_lvgl_port 在分辨率变化时会重设镜像方向
+        ui_create();
+    }
     ui_update(settings.english);
     apply_backlight(); // 夜间时段到点自动切
 }
@@ -94,7 +102,7 @@ static void on_button(lv_timer_t *timer)
 void display_start(void)
 {
     ESP_ERROR_CHECK(nvs_open("envmon", NVS_READWRITE, &nvs));
-    display_settings_t saved = {0};
+    display_settings_t saved = settings;
     size_t len = SCREEN_BYTES;
     if (nvs_get_blob(nvs, "screen", &saved, &len) == ESP_OK && len == SCREEN_BYTES && saved.brightness <= 100 &&
         saved.night_brightness <= 100 && saved.night_from <= 23 && saved.night_to <= 23) {
@@ -105,6 +113,14 @@ void display_start(void)
     if (err != ESP_ERR_NVS_NOT_FOUND) {
         ESP_ERROR_CHECK(err);
         settings.english = english == 1;
+    }
+    uint16_t height;
+    err = nvs_get_u16(nvs, "screen_h", &height);
+    if (err != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_ERROR_CHECK(err);
+        if (display_height_valid(height)) {
+            settings.height = height;
+        }
     }
 
     ledc_timer_config_t timer = {.speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_8_BIT, .timer_num = LEDC_TIMER_0,
@@ -126,13 +142,12 @@ void display_start(void)
     ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(io, &panel_cfg, &panel));
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel, 0, 20));
 
     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     port_cfg.task_stack = 8192; // 刷新时要读 littlefs 里的历史
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
     lvgl_port_display_cfg_t disp_cfg = {.io_handle = io, .panel_handle = panel, .buffer_size = H_RES * BUF_LINES, .double_buffer = true,
-                                        .hres = H_RES, .vres = V_RES, .color_format = LV_COLOR_FORMAT_RGB565,
+                                        .hres = H_RES, .vres = settings.height, .color_format = LV_COLOR_FORMAT_RGB565,
                                         .flags = {.buff_dma = true, .swap_bytes = true}};
     lv_display_t *disp = lvgl_port_add_disp(&disp_cfg);
     assert(disp != NULL);
@@ -183,6 +198,12 @@ esp_err_t display_set(display_settings_t s, bool set_power)
         err = commit_if_ok(nvs_set_u8(nvs, "screen_en", s.english));
         if (err == ESP_OK) {
             settings.english = s.english;
+        }
+    }
+    if (err == ESP_OK && settings.height != s.height) {
+        err = commit_if_ok(nvs_set_u16(nvs, "screen_h", s.height));
+        if (err == ESP_OK) {
+            settings.height = s.height;
         }
     }
     lvgl_port_unlock();

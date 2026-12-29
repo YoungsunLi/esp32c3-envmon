@@ -43,7 +43,9 @@ LV_FONT_DECLARE(noto_16_medium);
 #define NAME_BASE 22 // 名称行基线（卡片内）
 #define TRACK_H 6
 #define PAGES 2
-#define MESSAGE_W 224 // 避开屏幕底部圆角
+#define MESSAGE_W 224 // 避开屏幕圆角
+#define SETUP_SSID CONFIG_ENVMON_DEVICE_NAME "-setup"
+#define SETUP_IP "192.168.4.1"
 
 static bool english;
 static const char *const CO2_WORDS[][4] = {{"良好", "一般", "偏高", "请通风"}, {"Good", "Fair", "High", "Ventilate"}};
@@ -84,9 +86,9 @@ typedef struct {
     float shown, target, lo, hi; // 正在显示的值（动画中间值）、动画目标、轨道两端
 } card_t;
 
-// 顶部时钟和底部带子常驻，page 是当前页的容器，翻页时整个删掉重建
-static lv_obj_t *page, *clock_time, *clock_sec, *clock_wd, *clock_date, *message, *dots[PAGES];
-static int page_no;
+// 翻页只替换卡片，切换分辨率时才重建时钟和底栏。
+static lv_obj_t *page, *clock_group, *clock_time, *clock_sec, *clock_wd, *clock_date, *setup_hint, *message, *dots[PAGES];
+static int page_no, height;
 
 // 第一页
 static card_t co2, temp, rh;
@@ -137,12 +139,21 @@ static bool ascii_only(const char *s)
     return true;
 }
 
+static lv_obj_t *card_box(lv_align_t align, int x, int w, int h)
+{
+    int pad = height == 320 ? 5 : 0;
+    lv_obj_t *card = box(page, x, 0, w, h + 2 * pad, C_SURFACE, 10);
+    lv_obj_set_align(card, align);
+    lv_obj_set_style_pad_ver(card, pad, 0);
+    return card;
+}
+
 // 卡片：名称行（名称 + 右侧状态词）、大数字 + 单位、轨道、游标；刻度和分段由 scale() 加
-static void card_create(card_t *c, lv_obj_t *parent, int x, int y, int w, int h, const char *name, const lv_font_t *font, int value_base,
+static void card_create(card_t *c, lv_align_t align, int x, int w, int h, const char *name, const lv_font_t *font, int value_base,
                         int track_y, int zl_base)
 {
     *c = (card_t){.w = w, .track_y = track_y, .zl_base = zl_base, .shown = NAN, .target = INFINITY}; // target 先取个不可能的值，第一次一定画
-    c->card = box(parent, x, y, w, h, C_SURFACE, 10);
+    c->card = card_box(align, x, w, h);
     lv_label_set_text(label(c->card, &noto_16, C_MUTED, PAD, NAME_BASE, 0, 0), name);
     c->state = label(c->card, &noto_16_medium, C_INK, w - PAD - 90, NAME_BASE, 90, LV_TEXT_ALIGN_RIGHT);
     c->value = label(c->card, font, C_INK, PAD, value_base, 0, 0);
@@ -287,17 +298,17 @@ static void extremes(void)
 }
 
 // 第一页：二氧化碳、温度、湿度三张读数卡
-static void page1_create(lv_obj_t *parent)
+static void page1_create(void)
 {
-    card_create(&co2, parent, 6, 42, 228, 112, tr("二氧化碳", "CO2"), &barlow_60, 72, 80, 108);
+    card_create(&co2, LV_ALIGN_TOP_LEFT, 6, 228, 112, tr("二氧化碳", "CO2"), &barlow_60, 72, 80, 108);
     co2.lo = 400;
     co2.hi = 2000;
     ext = label(co2.card, &barlow_16, C_MUTED, PAD + (english ? 32 : 64) + 8, NAME_BASE, 0, 0);
     static const char *const text[] = {"400", "800", "1000", "1500", "2000"};
     static const int shift[] = {12, -5, 5, 0, -16}; // 两端的贴轨道边；800 和 1000 居中会重叠，各错开 5 px
     scale(&co2, 4, CO2_BOUNDS, CO2_TRACK, 5, CO2_BOUNDS, text, shift);
-    card_create(&temp, parent, 6, 160, 111, 95, tr("温度", "Temp"), &barlow_40, 58, 64, 92);
-    card_create(&rh, parent, 123, 160, 111, 95, tr("湿度", "RH"), &barlow_40, 58, 64, 92);
+    card_create(&temp, LV_ALIGN_BOTTOM_LEFT, 6, 111, 95, tr("温度", "Temp"), &barlow_40, 58, 64, 92);
+    card_create(&rh, LV_ALIGN_BOTTOM_LEFT, 123, 111, 95, tr("湿度", "RH"), &barlow_40, 58, 64, 92);
     temp.decimals = 1;
     lv_label_set_text(co2.unit, "ppm");
     lv_label_set_text(temp.unit, "°C");
@@ -345,14 +356,14 @@ static lv_obj_t *system_title(lv_obj_t *card, const char *name, const lv_font_t 
     return label(card, font, C_INK, x, NAME_BASE, 228 - PAD - x, LV_TEXT_ALIGN_RIGHT);
 }
 
-static void system_create(lv_obj_t *parent)
+static void system_create(void)
 {
-    lv_obj_t *card = box(parent, 6, 42, 228, 84, C_SURFACE, 10);
+    lv_obj_t *card = card_box(LV_ALIGN_TOP_LEFT, 6, 228, 84);
     net_state = system_title(card, tr("网络", "Wi-Fi"), &noto_16_medium);
     net_addr = label(card, &barlow_28, C_INK, PAD, 54, 0, 0);
     net_sub = label(card, &noto_16, C_MUTED, PAD, 76, 228 - 2 * PAD, LV_TEXT_ALIGN_LEFT);
 
-    card = box(parent, 6, 132, 228, 123, C_SURFACE, 10); // 和第一页一样到 255，翻页时下边缘不跳
+    card = card_box(LV_ALIGN_BOTTOM_LEFT, 6, 228, 123);
     lv_label_set_text(system_title(card, tr("设备", "Device"), &barlow_16), esp_app_get_description()->version);
     static const char *const KEYS[][4] = {{"已运行", "空闲内存", "历史数据", "对时"}, {"Uptime", "Free memory", "History", "Clock sync"}};
     for (int i = 0; i < 4; i++) {
@@ -379,8 +390,8 @@ static void system_update(const wifi_status_t *w)
     } else { // 设备状态词着色，和底部提示一致
         lv_label_set_text(net_state, w->ap ? tr("热点", "Hotspot") : tr("未连接", "Offline"));
         lv_obj_set_style_text_color(net_state, lv_color_hex(C_FAIR), 0);
-        lv_label_set_text(net_addr, w->ap ? "192.168.4.1" : "—");
-        lv_label_set_text(net_sub, w->ap ? CONFIG_ENVMON_DEVICE_NAME "-setup" : "");
+        lv_label_set_text(net_addr, w->ap ? SETUP_IP : "—");
+        lv_label_set_text(net_sub, w->ap ? SETUP_SSID : "");
     }
 
     int64_t up = esp_timer_get_time() / 1000000;
@@ -402,58 +413,83 @@ static void system_update(const wifi_status_t *w)
     lv_label_set_text(dev_val[3], src == NULL ? tr("未对时", "Not synced") : strcmp(src, "sntp") == 0 ? "SNTP" : tr("手机校时", "Browser"));
 }
 
+static void clear_cards(lv_obj_t *parent)
+{
+    lv_anim_delete(NULL, on_anim); // 读数卡的动画还指着要删的对象
+    lv_obj_clean(parent);
+}
+
 static void page_create(void)
 {
-    if (page) {
-        lv_anim_delete(NULL, on_anim); // 读数卡的动画还指着要删的对象
-        lv_obj_delete(page);
-    }
-    page = lv_obj_create(lv_screen_active());
-    lv_obj_remove_style_all(page);
-    lv_obj_set_size(page, 240, 280);
+    clear_cards(page);
     if (page_no == 0) {
-        page1_create(page);
+        page1_create();
     } else {
-        system_create(page);
+        system_create();
     }
+}
+
+static void clock_create(lv_obj_t *scr, int top, int bottom)
+{
+    if (height == 240) {
+        // 方屏把时钟和日期分列在页码两侧，给读数卡留足高度。
+        setup_hint = NULL;
+        clock_group = box(scr, 0, bottom, 240, height - bottom, C_BG, 0);
+        clock_time = label(clock_group, &barlow_16, C_INK, 16, 17, 0, 0);
+        clock_sec = label(clock_group, &barlow_16, C_MUTED, 60, 17, 0, 0);
+        clock_wd = label(clock_group, &noto_16, C_MUTED, 136, 17, 40, LV_TEXT_ALIGN_RIGHT);
+        clock_date = label(clock_group, &barlow_16, C_MUTED, 184, 17, 40, LV_TEXT_ALIGN_RIGHT);
+        return;
+    }
+    // 首次配网时方屏还在按默认 280 行绘制，底栏不可见。
+    setup_hint = label(scr, &noto_16, C_FAIR, (240 - MESSAGE_W) / 2, top / 2 - 2, MESSAGE_W, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_height(setup_hint, 32);
+    lv_obj_add_flag(setup_hint, LV_OBJ_FLAG_HIDDEN);
+    clock_group = box(scr, 0, (top - 42) / 2, 240, 42, C_BG, 0);
+    clock_time = label(clock_group, &barlow_34, C_INK, 0, 34, 0, 0);
+    lv_label_set_text(clock_time, "00:00");
+    clock_sec = label(clock_group, &barlow_28, C_INK, 0, 34, 0, 0);
+    lv_label_set_text(clock_sec, "00");
+    lv_obj_update_layout(clock_group);
+    int wt = lv_obj_get_width(clock_time), ws = lv_obj_get_width(clock_sec);
+    int x = (240 - (wt + 4 + ws + 8 + 40)) / 2;
+    lv_obj_set_x(clock_time, x);
+    lv_obj_set_x(clock_sec, x + wt + 4);
+    clock_wd = label(clock_group, &noto_16, C_MUTED, x + wt + 4 + ws + 8, 22, 0, 0);
+    clock_date = label(clock_group, &barlow_16, C_MUTED, x + wt + 4 + ws + 8, 36, 0, 0);
 }
 
 void ui_create(void)
 {
     lv_obj_t *scr = lv_screen_active();
+    clear_cards(scr);
     lv_obj_remove_style_all(scr);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(scr, lv_color_hex(C_BG), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
 
-    // 时钟：时间 + 秒 + 右侧两行（星期在上、日期在下），整组居中在顶部带子里；秒隔 4，日期列隔 8、宽 40
-    clock_time = label(scr, &barlow_34, C_INK, 0, 34, 0, 0);
-    lv_label_set_text(clock_time, "00:00");
-    clock_sec = label(scr, &barlow_28, C_INK, 0, 34, 0, 0);
-    lv_label_set_text(clock_sec, "00");
-    lv_obj_update_layout(scr);
-    int wt = lv_obj_get_width(clock_time), ws = lv_obj_get_width(clock_sec);
-    int x = (240 - (wt + 4 + ws + 8 + 40)) / 2;
-    lv_obj_set_x(clock_time, x);
-    lv_obj_set_x(clock_sec, x + wt + 4);
-    clock_wd = label(scr, &noto_16, C_MUTED, x + wt + 4 + ws + 8, 22, 0, 0);
-    clock_date = label(scr, &barlow_16, C_MUTED, x + wt + 4 + ws + 8, 36, 0, 0);
-
-    // 底部带子哪一页都显示：没连上网时一句琥珀色的状态，否则是页码点（整组居中）
-    message = label(scr, &noto_16, C_FAIR, (240 - MESSAGE_W) / 2, 275, MESSAGE_W, LV_TEXT_ALIGN_CENTER);
+    height = lv_display_get_vertical_resolution(NULL);
+    int top = height == 240 ? 4 : height == 280 ? 42 : 54;
+    int bottom = top + (height == 320 ? 237 : 213);
+    page = box(scr, 0, top, 240, bottom - top, C_BG, 0);
+    clock_create(scr, top, bottom);
+    int center = (height + bottom) / 2;
+    message = label(scr, &noto_16, C_FAIR, (240 - MESSAGE_W) / 2, center + 8, MESSAGE_W, LV_TEXT_ALIGN_CENTER);
+    int dot_y = height == 240 ? center - 3 : center;
     for (int i = 0; i < PAGES; i++) {
-        dots[i] = box(scr, 120 - 6 * PAGES + 3 + 12 * i, 267, 6, 6, C_MUTED, 3);
+        dots[i] = box(scr, 120 - 6 * PAGES + 3 + 12 * i, dot_y, 6, 6, C_MUTED, 3);
     }
 }
 
 void ui_update(bool use_english)
 {
-    if (!page || english != use_english) {
+    if (lv_obj_get_child_count(page) == 0 || english != use_english) {
         english = use_english;
         page_create();
     }
     time_t now = time(NULL);
-    if (now > 1700000000) {
+    bool synced = now > 1700000000;
+    if (synced) {
         struct tm tm = devtime_local(now);
         char buf[8];
         strftime(buf, sizeof buf, "%H:%M", &tm);
@@ -472,12 +508,19 @@ void ui_update(bool use_english)
 
     wifi_status_t w;
     wifi_get_status(&w);
+    bool setup = setup_hint && w.ap && w.count == 0 && !synced;
+    if (setup_hint) {
+        lv_obj_set_flag(setup_hint, LV_OBJ_FLAG_HIDDEN, !setup);
+    }
     char msg[64] = "";
-    if (w.ap) {
-        const char *compact = CONFIG_ENVMON_DEVICE_NAME "-setup 192.168.4.1";
-        snprintf(msg, sizeof msg, "%s %s-setup · 192.168.4.1", tr("热点", "AP"), CONFIG_ENVMON_DEVICE_NAME);
+    if (setup) {
+        const char *title = tr("热点 " SETUP_SSID, "AP " SETUP_SSID);
+        lv_label_set_text_fmt(setup_hint, "%s\n" SETUP_IP, text_width(title) <= MESSAGE_W ? title : SETUP_SSID);
+    } else if (w.ap) {
+        const char *compact = SETUP_SSID " " SETUP_IP;
+        snprintf(msg, sizeof msg, "%s " SETUP_SSID " · " SETUP_IP, tr("热点", "AP"));
         if (text_width(msg) > MESSAGE_W) { // 地址放不下时只在系统页显示，避免截断 IP
-            strcpy(msg, text_width(compact) <= MESSAGE_W ? compact : CONFIG_ENVMON_DEVICE_NAME "-setup");
+            strcpy(msg, text_width(compact) <= MESSAGE_W ? compact : SETUP_SSID);
         }
     } else if (w.target[0] != '\0') {
         if (ascii_only(w.target)) {
@@ -489,13 +532,10 @@ void ui_update(bool use_english)
         strcpy(msg, tr("未连接网络", "Offline")); // 扫描的几秒里 target 是空的，不能看起来像连着
     }
     lv_label_set_text(message, msg);
+    lv_obj_set_flag(clock_group, LV_OBJ_FLAG_HIDDEN, setup || (height == 240 && msg[0]));
     for (int i = 0; i < PAGES; i++) {
         lv_obj_set_style_bg_color(dots[i], lv_color_hex(i == page_no ? C_INK : C_MUTED), 0);
-        if (msg[0] != '\0') {
-            lv_obj_add_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_remove_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
-        }
+        lv_obj_set_flag(dots[i], LV_OBJ_FLAG_HIDDEN, msg[0] != '\0');
     }
 
     if (page_no == 0) {

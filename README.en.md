@@ -38,7 +38,7 @@ The default firmware requires an ESP32-C3 (chip revision v0.3 or later) with at 
 
 1. Disconnect power before wiring. Connect all grounds together and power each module according to its specifications. The bare SHT4x chip takes at most 3.6 V.
 2. **Sensors (I²C):** connect SCL to GPIO3 and SDA to GPIO4. Both sensors share these two lines. The bus runs at 100 kHz with 3.3 V logic. Check the pull-ups on each module: do not pull the bus up to 5 V.
-3. **Display (optional, SPI):** on a 240×280 ST7789, connect SCL to GPIO6 (SCLK) and SDA to GPIO7 (MOSI). Connect CS, DC, RES and BLK to GPIO10, 5, 2 and 1 respectively. GPIO2 is a strapping pin and needs a pull-up on the board. The photo shows a 1.69-inch IPS display with rounded corners.
+3. **Display (optional, SPI):** on an ST7789, connect SCL (SCK or SCLK) to GPIO6 and SDA (DIN or MOSI) to GPIO7. Connect CS, DC (A0), RES (RST) and BLK (BL) to GPIO10, 5, 2 and 1 respectively. GPIO2 is a strapping pin and needs a pull-up on the board. The photo shows a 1.69-inch IPS display with rounded corners.
 4. **Button:** if your board has a BOOT button on GPIO9, use it. Otherwise wire a push button between GPIO9 and GND. The firmware enables the internal pull-up. Holding the button at reset enters download mode.
 
 | Module | I²C address | Notes |
@@ -51,9 +51,11 @@ The default firmware requires an ESP32-C3 (chip revision v0.3 or later) with at 
 
 If you connect multiple temperature and humidity sensors, give each a unique address. The firmware probes `0x44`, `0x45`, `0x46` and `0x40` in that order. It uses the first sensor it identifies until a read fails.
 
-The display uses RGB565 and shows the middle 280 rows of the ST7789's 240×320 frame buffer (row offset 20). BLK drives the backlight with active-high 5 kHz PWM.
+One firmware image supports **240×240, 240×280 (default) and 240×320**. Choose your panel size under **Settings → Display → Resolution** in the web interface. No restart is needed. The 240×240 panel must use the first 240 rows of display RAM (row offset 80 when rotated 180°), and the 240×280 panel must use the middle 280 rows.
 
-With the default wiring, the 40 MHz SPI clock, data and chip select signals use the IO MUX.
+The display uses RGB565. BLK drives the backlight with active-high 5 kHz PWM.
+
+With the default wiring, the 40 MHz SPI clock, data and chip select signals use the IO MUX. If the module has no CS pin and is permanently selected, leave GPIO10 unconnected and do not share this SPI bus with other devices.
 
 ## Quick start
 
@@ -84,13 +86,13 @@ Both sensor types support hot swapping. The log shows `nan` until the first vali
 
 **The setup hotspot is open and the HTTP API has no authentication. Anyone who can reach the device, including over the hotspot, can change settings and upload firmware.** Use it only on trusted networks and keep it off the public internet.
 
-1. On first boot, if you haven't preset Wi-Fi credentials, connect your phone to `envmon-setup` and open <http://192.168.4.1/>.
+1. On first boot, if you haven't preset Wi-Fi credentials, connect your phone to `envmon-setup` and open <http://192.168.4.1/>. A square display may crop the initial screen. Use the hotspot name and address at the top, then select 240×240 under **Settings → Display**.
 2. The page follows your browser language. Select **English** or **简体中文** at the top right to switch. In **Network**, scan for or enter the name of your 2.4 GHz network, enter the password and tap **Save and connect**.
 3. Note the IP address shown on the setup page. Rejoin the same network on your phone and open that address or <http://envmon.local/>. You can also find the IP address in your router's client list or press BOOT briefly to see it on the display's system page.
 
 ## Everyday use
 
-**Display.** The home page shows the time, CO₂, temperature and humidity. The system page shows network details, firmware version, uptime, free memory, days of history and the clock source. Press BOOT briefly to switch pages. Hold for 0.5 seconds to turn the screen off and press again to wake it. In **Settings → Display**, select **English** to change the screen language. The display defaults to Simplified Chinese, independently of the browser. You can also turn the screen on or off, set day and night brightness, rotate it 180° and toggle color inversion (on by default).
+**Display.** The home page shows the time, CO₂, temperature and humidity. The system page shows network details, firmware version, uptime, free memory, days of history and the clock source. On square displays, network messages temporarily replace the time and date in the footer. Press BOOT briefly to switch pages. Hold for 0.5 seconds to turn the screen off and press again to wake it. In **Settings → Display**, select **English** to change the screen language. The display defaults to Simplified Chinese, independently of the browser. You can also turn the screen on or off, set day and night brightness, rotate it 180° and toggle color inversion (on by default).
 
 ST7789 emulator screenshots with sample data:
 
@@ -149,7 +151,7 @@ Mobile web interface with sample data:
 `GET /api/settings` returns CO₂ sensor settings, season, time zone and display settings. Only the active module has a value under `scd30` or `scd4x`; the other is `null`. The device reads SCD40/41 settings when you connect the sensor or change its settings. Opening the page does not interrupt measurements.
 
 ```json
-{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","timezone":"UTC+08:00","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh"}}
+{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","timezone":"UTC+08:00","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh","height":280}}
 ```
 
 `POST /api/settings` accepts a **flat** JSON object such as `{"brightness":60,"asc":true}`. If a request changes several settings and fails, some changes may already have taken effect. Check `GET /api/settings` before retrying. All fields are optional:
@@ -157,6 +159,7 @@ Mobile web interface with sample data:
 - `asc` (automatic self-calibration, boolean) and `altitude_m` (integer, 0–5000 m for SCD30 or 0–3000 m for SCD40/41) are stored on the sensor. Specify the model with `co2_sensor`, e.g. `{"co2_sensor":"SCD41","altitude_m":120}`. Only SCD30 accepts writes without a model. For SCD40/41, the firmware writes to EEPROM only when a value changes, then restarts measurement. Readings resume after about 5 seconds.
 - `timezone` takes a name from `GET /api/timezones`, e.g. `{"timezone":"America/New_York"}` or `{"timezone":"UTC+05:45"}`. Other values return 400. The device saves this setting in NVS.
 - `season` (`auto` / `summer` / `winter`) selects the temperature and humidity comfort ranges. Auto uses summer from May through October and winter otherwise.
+- `height` (integer `240`, `280` or `320`) sets the display height. The width is fixed at 240 pixels.
 - `language` (`zh` / `en`) selects the display language. For example, send `{"language":"en"}` to switch the screen to English.
 - `on`, `flip`, `invert` (booleans), `brightness`, `night_brightness` (0–100), `night_from`, `night_to` (whole hours, 0–23) take effect immediately. The night interval can span midnight. Set both hours to the same value to disable it. The device stores season and display settings in NVS.
 
@@ -222,9 +225,9 @@ The tests use loopback connections to the emulator. They do not flash a board.
 - **Sensors:** fixed samples on a virtual I²C bus verify detection, readings and the temperature and humidity source for all 15 combinations. Tests also cover hot swapping, CRC error recovery, the SCD30 calibration command and HTTP 409 for premature SCD40/41 calibration.
 - **Time and history:** tests cover time zone persistence, invalid settings and daylight saving transitions in both hemispheres. Minute records survive a restart across midnight. Aggregation skips missing readings. Writing day 51 evicts the oldest day.
 - **Wi-Fi and OTA:** the hotspot closes after setup. The tests upload the same firmware to the other slot. Resetting before the device gets an IP address rolls back; resetting afterwards keeps the new slot.
-- **Display:** the emulator reconstructs the visible 240×280 area from SPI data. Two simulated short presses of BOOT must switch pages and return to the original screen. Switching languages must redraw the screen and survive a restart.
+- **Display:** tests reconstruct all three panel sizes from SPI data and check BOOT page switching, the setup prompt, language changes and settings persistence. They also verify the row offset and orientation command when rotating the square display.
 
-Set `ENVMON_SCREENSHOTS` to an existing empty directory to export `home.png` and `system.png`. To test the display alone, run `python3 -I tests/firmware.py -k test_display`. In Docker, add `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out` before the image name to export screenshots.
+Set `ENVMON_SCREENSHOTS` to an existing empty directory to export both pages at all three sizes. The default size uses `home.png` and `system.png`; other filenames have a `-240` or `-320` suffix. To test the display alone, run `python3 -I tests/firmware.py -k test_display`. In Docker, add `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out` before the image name to export screenshots.
 
 ### Changing pins
 

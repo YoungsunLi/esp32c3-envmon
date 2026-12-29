@@ -278,9 +278,9 @@ static esp_err_t send_settings(httpd_req_t *req)
     char body[384];
     snprintf(body, sizeof body,
              "{\"scd30\":%s,\"scd4x\":%s,\"season\":\"%s\",\"timezone\":\"%s\",\"screen\":{\"on\":%s,\"brightness\":%u,\"night_brightness\":%u,\"night_from\":%u,\"night_to\":%u,"
-             "\"flip\":%s,\"invert\":%s,\"language\":\"%s\"}}",
+             "\"flip\":%s,\"invert\":%s,\"language\":\"%s\",\"height\":%u}}",
              scd30, scd4x, SEASONS[comfort_season()], devtime_current_zone()->name, d.on ? "true" : "false", d.brightness, d.night_brightness, d.night_from, d.night_to,
-             d.flip ? "true" : "false", d.invert ? "true" : "false", d.english ? "en" : "zh");
+             d.flip ? "true" : "false", d.invert ? "true" : "false", d.english ? "en" : "zh", d.height);
     return send_json(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -300,8 +300,14 @@ static const char *parse_screen(cJSON *json, display_settings_t *d, bool *change
         size_t offset;
     } BOOLS[] = {{"on", offsetof(display_settings_t, on)}, {"flip", offsetof(display_settings_t, flip)}, {"invert", offsetof(display_settings_t, invert)}};
     static char reason[48];
-    cJSON *language = cJSON_GetObjectItem(json, "language");
-    *changed = language != NULL;
+    cJSON *language = cJSON_GetObjectItem(json, "language"), *height = cJSON_GetObjectItem(json, "height");
+    *changed = language || height;
+    if (height) {
+        if (!cJSON_IsNumber(height) || height->valuedouble != height->valueint || !display_height_valid(height->valueint)) {
+            return "height must be 240, 280 or 320";
+        }
+        d->height = height->valueint;
+    }
     if (language) {
         const char *name = cJSON_GetStringValue(language);
         d->english = name && strcmp(name, "en") == 0;
