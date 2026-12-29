@@ -303,6 +303,10 @@
         <div class="main"><b id="invert-label" data-en="Invert colors">颜色反转</b><div class="ctl"><button class="switch" role="switch" aria-checked="true" id="invert" aria-labelledby="invert-label"></button></div></div>
         <p class="desc" data-en="Usually on for IPS panels. Toggle if black appears white.">IPS 屏通常要开；黑底发白就是反了。</p>
       </div>
+      <div class="row" id="bgrRow" hidden>
+        <div class="main"><b id="bgr-label" data-en="Swap red and blue (BGR)">交换红蓝（BGR）</b><div class="ctl"><button class="switch" role="switch" aria-checked="false" id="bgr" aria-labelledby="bgr-label"></button></div></div>
+        <p class="desc" data-en="Default: RGB. Enable if red and blue are reversed. Restart the device to apply.">默认 RGB。红蓝颠倒时开启，重启设备后生效。</p>
+      </div>
     </fieldset>
   </section>
 
@@ -630,6 +634,10 @@
       if (patch.height && s.screen.height == null) {
         showHeight(null);
         throw new Error(t('当前固件不支持分辨率设置', 'Firmware does not support resolution changes'));
+      }
+      if (patch.bgr != null && s.screen.bgr == null) {
+        $('bgrRow').hidden = true;
+        throw new Error(t('当前固件不支持色序设置', 'Firmware does not support color order changes'));
       }
       toast(done);
       return s;

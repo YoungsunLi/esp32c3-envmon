@@ -15,6 +15,7 @@ typedef struct {
     bool invert;                  // INVON，IPS 模组要开
     bool english;
     uint16_t height;
+    bool bgr; // 面板初始化时读取，重启后生效
 } display_settings_t;
 
 static inline bool display_height_valid(int height)
