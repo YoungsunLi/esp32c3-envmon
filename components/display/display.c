@@ -119,7 +119,7 @@ void display_start(void)
                             .max_transfer_sz = H_RES * BUF_LINES * 2};
     ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
     esp_lcd_panel_io_handle_t io;
-    esp_lcd_panel_io_spi_config_t io_cfg = {.cs_gpio_num = ENVMON_LCD_CS, .dc_gpio_num = ENVMON_LCD_DC, .pclk_hz = 80 * 1000 * 1000,
+    esp_lcd_panel_io_spi_config_t io_cfg = {.cs_gpio_num = ENVMON_LCD_CS, .dc_gpio_num = ENVMON_LCD_DC, .pclk_hz = SPI_MASTER_FREQ_40M,
                                             .lcd_cmd_bits = 8, .lcd_param_bits = 8, .trans_queue_depth = 10};
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI2_HOST, &io_cfg, &io));
     esp_lcd_panel_dev_config_t panel_cfg = {.reset_gpio_num = ENVMON_LCD_RST, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB, .bits_per_pixel = 16};
