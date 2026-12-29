@@ -1,4 +1,4 @@
-// ST7789 240×280 屏幕：esp_lcd 驱动 + LVGL，第一页显示时钟、三个读数和网络状态。引脚见 README。
+// ST7789 竖屏，接线和支持的分辨率见 README。
 #pragma once
 
 #include <stdbool.h>
@@ -14,7 +14,13 @@ typedef struct {
     bool flip;                    // 转 180°，屏幕倒着装时用
     bool invert;                  // INVON，IPS 模组要开
     bool english;
+    uint16_t height;
 } display_settings_t;
+
+static inline bool display_height_valid(int height)
+{
+    return height == 240 || height == 280 || height == 320;
+}
 
 // 需要 readings、history、wifi 都已启动；每秒刷新
 void display_start(void);

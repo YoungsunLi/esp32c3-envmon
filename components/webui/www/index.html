@@ -277,6 +277,11 @@
     <fieldset class="group" id="screenSettings" aria-labelledby="screen-label" disabled>
       <h2 id="screen-label" data-en="Display">屏幕</h2>
       <div class="row">
+        <div class="main"><b id="height-label" data-en="Resolution">分辨率</b><select id="height" aria-labelledby="height-label">
+          <option value="240">240 × 240</option><option value="280">240 × 280</option><option value="320">240 × 320</option>
+        </select></div>
+      </div>
+      <div class="row">
         <div class="main"><b id="language-label" data-en="Screen language">屏幕语言</b><div class="seg" role="group" aria-labelledby="language-label"><button data-language="zh" lang="zh-CN">简体中文</button><button data-language="en" lang="en">English</button></div></div>
       </div>
       <div class="row">
@@ -622,6 +627,10 @@
     try {
       const s = JSON.parse(await request('/api/settings', patch));
       if (patch.timezone && !s.timezone) throw new Error(t('当前固件不支持时区设置', 'Firmware does not support time zones'));
+      if (patch.height && s.screen.height == null) {
+        showHeight(null);
+        throw new Error(t('当前固件不支持分辨率设置', 'Firmware does not support resolution changes'));
+      }
       toast(done);
       return s;
     } catch (e) { toast(t('保存失败：', 'Could not save: ') + e.message); loadSettings(); }
@@ -652,25 +661,7 @@
     const alt = $('alt');
     if (alt.reportValidity()) saveSettings({ co2_sensor: calibration.model, altitude_m: alt.valueAsNumber }, t('海拔已保存', 'Altitude saved'));
   });
-  [['on', t('屏幕已点亮', 'Screen on'), t('屏幕已熄灭', 'Screen off')],
-   ['flip', t('已旋转 180°', 'Rotated 180°'), t('已转回来', 'Rotation reset')],
-   ['invert', t('已反转颜色', 'Colors inverted'), t('已恢复颜色', 'Colors restored')]].forEach(([k, onMsg, offMsg]) => {
-    $(k).addEventListener('click', async () => {
-      const on = $(k).getAttribute('aria-checked') !== 'true';
-      const s = await saveSettings({ [k]: on }, on ? onMsg : offMsg);
-      if (s) $(k).setAttribute('aria-checked', s.screen[k]);
-    });
-  });
-  ['brightness', 'night_brightness'].forEach((k) => {
-    $(k).addEventListener('input', () => { $(k + 'v').textContent = $(k).value + '%'; });
-    $(k).addEventListener('change', () => saveSettings({ [k]: Number($(k).value) }, t('亮度已保存', 'Brightness saved')));
-  });
-  ['night_from', 'night_to'].forEach((k) => $(k).addEventListener('change', async () => {
-    const from = $('night_from').valueAsNumber, to = $('night_to').valueAsNumber;
-    if (!(from >= 0 && from <= 23 && to >= 0 && to <= 23)) { loadSettings(); return; } // 清空或越界就退回设备上的值
-    const s = await saveSettings({ night_from: from, night_to: to }, t('夜间时段已保存', 'Night hours saved'));
-    if (s) { $('night_from').value = s.screen.night_from; $('night_to').value = s.screen.night_to; }
-  }));
+  bindScreen(saveSettings, loadSettings);
   $('frcbtn').addEventListener('click', async () => {
     const co2_sensor = calibration.model, ppm = $('frc').valueAsNumber;
     if (!$('frc').reportValidity() || !confirm(t(`用 ${ppm} ppm 作为参考值校准 ${co2_sensor}？这会改写校准参数。`, `Calibrate ${co2_sensor} against ${ppm} ppm? This overwrites the calibration parameters.`))) return;

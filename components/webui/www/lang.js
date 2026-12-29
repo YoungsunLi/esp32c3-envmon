@@ -122,6 +122,14 @@ function selectOption(key, value) {
   document.querySelectorAll(`[data-${key}]`).forEach(b => b.setAttribute('aria-pressed', b.dataset[key] === value));
 }
 
+const resolution = $('height');
+let confirmedHeight;
+function showHeight(height) {
+  confirmedHeight = height;
+  resolution.disabled = height == null;
+  resolution.value = height;
+}
+
 function showScreen(screen) {
   for (const key of ['on', 'flip', 'invert']) $(key).setAttribute('aria-checked', screen[key]);
   for (const key of ['brightness', 'night_brightness']) {
@@ -130,7 +138,35 @@ function showScreen(screen) {
     $(key + 'v').textContent = value + '%';
   }
   for (const key of ['night_from', 'night_to']) $(key).value = screen[key];
+  showHeight(screen.height);
   selectOption('language', screen.language);
+}
+
+function bindScreen(saveSettings, loadSettings) {
+  resolution.onchange = async () => {
+    resolution.disabled = true;
+    const s = await saveSettings({height: Number(resolution.value)}, t('分辨率已保存', 'Resolution saved'));
+    showHeight(s ? s.screen.height : confirmedHeight);
+  };
+  [['on', t('屏幕已点亮', 'Screen on'), t('屏幕已熄灭', 'Screen off')],
+   ['flip', t('已旋转 180°', 'Rotated 180°'), t('已转回来', 'Rotation reset')],
+   ['invert', t('已反转颜色', 'Colors inverted'), t('已恢复颜色', 'Colors restored')]].forEach(([k, onMsg, offMsg]) => {
+    $(k).addEventListener('click', async () => {
+      const on = $(k).getAttribute('aria-checked') !== 'true';
+      const s = await saveSettings({ [k]: on }, on ? onMsg : offMsg);
+      if (s) $(k).setAttribute('aria-checked', s.screen[k]);
+    });
+  });
+  ['brightness', 'night_brightness'].forEach((k) => {
+    $(k).addEventListener('input', () => { $(k + 'v').textContent = $(k).value + '%'; });
+    $(k).addEventListener('change', () => saveSettings({ [k]: Number($(k).value) }, t('亮度已保存', 'Brightness saved')));
+  });
+  ['night_from', 'night_to'].forEach((k) => $(k).addEventListener('change', async () => {
+    const from = $('night_from').valueAsNumber, to = $('night_to').valueAsNumber;
+    if (!(from >= 0 && from <= 23 && to >= 0 && to <= 23)) { loadSettings(); return; } // 清空或越界就退回设备上的值
+    const s = await saveSettings({ night_from: from, night_to: to }, t('夜间时段已保存', 'Night hours saved'));
+    if (s) { $('night_from').value = s.screen.night_from; $('night_to').value = s.screen.night_to; }
+  }));
 }
 
 const timezone = $('timezone');

@@ -78,6 +78,7 @@ class Screen(Device):
 
     def reset(self):
         self.resets += 1
+        self.madctl = None
         self.panel.reset()
 
     def claims(self):
@@ -85,6 +86,9 @@ class Screen(Device):
 
     def spi(self, transfer):
         self.panel.transfer(transfer)
+        # 模拟器忽略 MADCTL，单独核对 SPI 上的行列方向位。
+        if self.panel.cmd == 0x36 and self.panel.args:
+            self.madctl = self.panel.args[0]
 
     def tick(self, now):
         if self.capture_at is not None and now >= self.capture_at:
@@ -94,13 +98,13 @@ class Screen(Device):
     def press(self):
         self.bus.send(pulse_drive(self.bus.now + 10_000_000, self.BUTTON, False, [150_000_000]))
 
-    def capture(self):
+    def capture(self, height=280, offset=20):
         # 按模拟时间等过一次 1 秒的界面刷新，避免宿主机负载改变按键和截图的先后关系。
         self.capture_at = self.bus.now + 1_500_000_000
         frame = self.frames.get(timeout=8)
-        # 这块 IPS 面板的极性与模拟器相反，可见区是显存的第 20～299 行。
+        # IPS 面板的极性与模拟器相反。
         rgb = frame.translate(bytes(reversed(range(256))))
-        return [rgb[y * MAX_SIDE * 3:(y * MAX_SIDE + 240) * 3] for y in range(20, 300)]
+        return [rgb[y * MAX_SIDE * 3:(y * MAX_SIDE + 240) * 3] for y in range(offset, offset + height)]
 
 
 class FirmwareTest(unittest.TestCase):
@@ -191,10 +195,10 @@ class FirmwareTest(unittest.TestCase):
                     device.finish()
                 self.assertEqual(task.result(), [])
 
-    def reset_display(self, screen):
+    def reset_display(self, screen, height=280, offset=20):
         self.reset()
         self.wait_for("status", ap=True)
-        return screen.capture()
+        return screen.capture(height, offset)
 
     @contextmanager
     def display(self, sensors):
@@ -204,25 +208,55 @@ class FirmwareTest(unittest.TestCase):
             # 总线在启动后才接入，复位才能捕获屏幕初始化和首帧。
             yield screen, self.reset_display(screen)
 
+    def check_page(self, name, image, gap, card):
+        # 未选尺寸的方屏看不到默认底栏，热点名和 IP 都要落在顶部可见区。
+        black = bytes(240 * 3)
+        self.assertEqual(image[gap], black)
+        self.assertNotEqual(image[card], black)
+        height = len(image)
+        if height == 240:
+            self.assertNotEqual(image[-10], black)
+        else:
+            self.assertNotEqual(image[17], black)
+            self.assertNotEqual(image[33], black)
+        self.assertEqual(image[-1], black)
+        if output := os.environ.get("ENVMON_SCREENSHOTS"):
+            suffix = "" if height == 280 else f"-{height}"
+            with (Path(output) / f"{name}{suffix}.png").open("xb") as file:
+                file.write(png(240, height, image))
+
     def test_display(self):
         with self.display(CO2["SCD30"] | TEMP_RH["SHT4x"][0]) as (screen, home):
-            screen.press()
-            system = screen.capture()
-            screen.press()
-            self.assertEqual(screen.capture(), home)
-            self.assertEqual(screen.resets, 1)
             self.assertEqual((screen.panel.width, screen.panel.height), (240, 300))
+            for height, offset, home_gap, system_gap in ((280, 20, 156, 128), (240, 0, 118, 90), (320, 0, 180, 152)):
+                with self.subTest(height=height):
+                    if height != 280:
+                        self.api("settings", json.dumps({"height": height}))
+                        home = screen.capture(height, offset)
+                    self.assertEqual(self.api("settings")["screen"]["height"], height)
+                    self.check_page("home", home, home_gap, system_gap)
+                    screen.press()
+                    self.check_page("system", screen.capture(height, offset), system_gap, home_gap)
+                    screen.press()
+                    self.assertEqual(screen.capture(height, offset), home)
+            self.assertEqual(screen.resets, 1)
 
-        # 首页卡片间隙在 154～159 行，系统页在 126～131 行；仅颜色变化不算翻页。
-        for page, gap, card in ((home, 156, 128), (system, 128, 156)):
-            background = page[0]
-            self.assertEqual(page[gap], background)
-            self.assertNotEqual(page[card], background)
-
-        if output := os.environ.get("ENVMON_SCREENSHOTS"):
-            for name, image in (("home.png", home), ("system.png", system)):
-                with (Path(output) / name).open("xb") as file:
-                    file.write(png(240, 280, image))
+    def test_display_square_flip(self):
+        with self.display({}) as (screen, home):
+            for invalid in (260, 240.5, "320", None):
+                self.api("settings", json.dumps({"height": invalid}), status=400)
+            self.api("settings", '{"height":240}')
+            square = screen.capture(240, 0)
+            self.assertEqual(screen.madctl & 0xe0, 0)
+            self.api("settings", '{"flip":true}')
+            self.assertEqual(screen.capture(240, 80), square)
+            self.assertEqual(screen.madctl & 0xe0, 0xc0)
+            self.assertEqual(self.reset_display(screen, 240, 80), square)
+            self.assertEqual(screen.madctl & 0xe0, 0xc0)
+            self.assertEqual(self.api("settings")["screen"]["height"], 240)
+            self.api("settings", '{"height":280}')
+            self.assertEqual(screen.capture(), home)
+            self.assertEqual(screen.madctl & 0xe0, 0xc0)
 
     def test_display_language(self):
         with self.display({}) as (screen, home):

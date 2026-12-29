@@ -38,7 +38,7 @@
 
 1. 断电接线。各模块共地，按模块规格供电。SHT4x 裸芯片供电不超过 3.6 V。
 2. **传感器（I²C）**：SCL 接 GPIO3，SDA 接 GPIO4。接两个模块时同名脚并联。总线为 3.3 V、100 kHz，检查模块自带的上拉，不要把总线拉到 5 V。
-3. **屏幕（可选，SPI）**：240×280 ST7789 的 SCL、SDA 分别接 GPIO6（SCLK）、GPIO7（MOSI），CS、DC、RES、BLK 依次接 GPIO10、5、2、1。GPIO2 是启动引脚，板上要有上拉。照片中为 1.69 英寸圆角 IPS 屏。
+3. **屏幕（可选，SPI）**：ST7789 的 SCL（SCK、SCLK）接 GPIO6，SDA（DIN、MOSI）接 GPIO7。CS、DC（A0）、RES（RST）、BLK（BL）依次接 GPIO10、5、2、1。GPIO2 是启动引脚，板上要有上拉。照片中为 1.69 英寸圆角 IPS 屏。
 4. **按键**：开发板的 BOOT 键接在 GPIO9 时无需另接。外接按键接 GPIO9 和 GND，固件启用内部上拉。复位时按住会进入下载模式。
 
 | 模块 | I²C 地址 | 注意事项 |
@@ -51,9 +51,11 @@
 
 同时接多个独立温湿度传感器时，I²C 地址不能冲突。固件按 `0x44`、`0x45`、`0x46`、`0x40` 的顺序识别，只用第一个，读取失败后才重新选择。
 
-屏幕使用 RGB565，可视区对应 ST7789 240×320 显存的中间 280 行（行偏移 20）。背光控制端 BLK 使用 5 kHz PWM，高电平有效。
+同一份固件支持 **240×240、240×280（默认）和 240×320**。在网页「设置 → 屏幕 → 分辨率」中选择实际尺寸，无需重启。240×240 模组需使用显存前 240 行（旋转 180° 后行偏移为 80），240×280 模组需使用中间 280 行。
 
-默认接线下，40 MHz SPI 的时钟、数据和片选走 IOMUX。
+屏幕使用 RGB565。背光控制端 BLK 使用 5 kHz PWM，高电平有效。
+
+默认接线下，40 MHz SPI 的时钟、数据和片选走 IOMUX。模组未引出 CS 且已固定选中时，GPIO10 留空，屏幕独占这条 SPI 总线。
 
 ## 快速开始
 
@@ -84,13 +86,13 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 **配网热点是开放网络，HTTP 接口没有鉴权，连上热点也能修改设置和上传固件。** 仅在可信环境下使用，不要将设备暴露到公网。
 
-1. 首次启动且未预设 Wi-Fi 时，用手机连接 `envmon-setup`，打开 <http://192.168.4.1/>。
+1. 首次启动且未预设 Wi-Fi 时，用手机连接 `envmon-setup`，打开 <http://192.168.4.1/>。方屏首次开机可能只显示部分画面，按屏幕顶部的热点名和地址打开网页，在「设置 → 屏幕」中选择 240×240。
 2. 网页默认跟随浏览器语言，点右上角的「简体中文」或「English」切换。在「网络」页扫描或输入 2.4 GHz Wi-Fi 名称，填写密码，点「保存并连接」。
 3. 记下配网页显示的设备 IP 地址，手机切回同一局域网后用该地址访问。也可打开 <http://envmon.local/>。如需查找 IP 地址，可查看路由器的客户端列表，或短按 BOOT 键翻到屏幕的系统页。
 
 ## 日常使用
 
-**屏幕**：首页显示时钟、CO₂ 和温湿度，系统页显示网络、版本、运行时间、空闲内存、历史天数和对时来源。短按 BOOT 键翻页，长按 0.5 秒熄屏，再按点亮。网页「设置 → 屏幕」可切换屏幕语言（默认简体中文，独立于网页），也可控制亮屏、日夜亮度、180° 旋转和颜色反转（默认开启）。
+**屏幕**：首页显示时钟、CO₂ 和温湿度，系统页显示网络、版本、运行时间、空闲内存、历史天数和对时来源。方屏的时钟和日期在底栏，有网络提示时暂时隐藏。短按 BOOT 键翻页，长按 0.5 秒熄屏，再按点亮。网页「设置 → 屏幕」可切换屏幕语言（默认简体中文，独立于网页），也可控制亮屏、日夜亮度、180° 旋转和颜色反转（默认开启）。
 
 ST7789 模拟器截图（示例数据）：
 
@@ -149,7 +151,7 @@ ST7789 模拟器截图（示例数据）：
 `GET /api/settings` 返回 CO₂ 模块设置、季节、时区和屏幕设置。`scd30`、`scd4x` 只返回当前使用的模块，未使用的为 `null`。SCD40/41 的设置在接入或修改时读取，查看网页不会中断测量。
 
 ```json
-{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","timezone":"UTC+08:00","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh"}}
+{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","timezone":"UTC+08:00","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh","height":280}}
 ```
 
 `POST /api/settings` 接受**扁平** JSON，例如 `{"brightness":60,"asc":true}`。一次写入多项设置时，即使请求失败，也可能已有部分生效，重试前请用 `GET /api/settings` 核对。字段均可选：
@@ -157,6 +159,7 @@ ST7789 模拟器截图（示例数据）：
 - `asc`（布尔）、`altitude_m`（整数，SCD30 为 0–5000 米，SCD40/41 为 0–3000 米）：保存在传感器中。用 `co2_sensor` 指定型号，例如 `{"co2_sensor":"SCD41","altitude_m":120}`；省略型号只能写 SCD30。SCD40/41 仅在值变化时写 EEPROM，写入后重启测量，约 5 秒后恢复读数。
 - `timezone`：使用 `GET /api/timezones` 列出的名称，例如 `{"timezone":"America/New_York"}` 或 `{"timezone":"UTC+05:45"}`。其他值返回 400。设置保存在设备 NVS 中。
 - `season`（`auto` / `summer` / `winter`）：设置温湿度舒适区。自动模式下 5–10 月按夏季，其他月份按冬季。
+- `height`（整数 `240` / `280` / `320`）：屏幕高度，宽度固定为 240 像素。
 - `language`（`zh` / `en`）：屏幕语言，例如 `{"language":"en"}` 切换为英文。
 - `on`、`flip`、`invert`（布尔），`brightness`、`night_brightness`（0–100），`night_from`、`night_to`（整点 0–23）：屏幕设置立即生效。夜间时段可跨午夜，起止相同则不启用。季节和屏幕设置存入设备 NVS。
 
@@ -222,9 +225,9 @@ docker run --rm --network none -v "$PWD:/project:ro" -w /project \
 - 传感器：用虚拟 I²C 固定样本核对 15 种组合的识别、读数和温湿度来源，另测热插拔、CRC 错误恢复、SCD30 校准指令和 SCD40/41 提前校准返回 409。
 - 时间与历史：核对时区保存、无效设置和夏令时切换，验证跨日重启后保留的分钟记录、聚合时跳过缺测值，以及写入第 51 天时淘汰最早一天。
 - 配网和 OTA：核对配网后关闭热点。将同一固件上传到另一分区，验证取得 IP 前复位会回滚、取得 IP 后复位保留新分区。
-- 屏幕：从 SPI 数据还原 240×280 可见区，模拟两次 BOOT 短按，检查翻页后能回到原画面。切换语言后核对画面变化及重启后保留的语言。
+- 屏幕：从 SPI 数据还原三种尺寸的可见区，检查 BOOT 翻页、配网提示和语言切换，核对方屏旋转时的行偏移和方向指令，以及重启后保留的设置。
 
-设置 `ENVMON_SCREENSHOTS` 为已有的空目录，可导出 `home.png` 和 `system.png`。只测屏幕时执行 `python3 -I tests/firmware.py -k test_display`。用 Docker 导出时，在镜像名前加 `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out`。
+设置 `ENVMON_SCREENSHOTS` 为已有的空目录，可导出三种尺寸的首页和系统页。默认尺寸为 `home.png` 和 `system.png`，其余文件名带 `-240` 或 `-320` 后缀。只测屏幕时执行 `python3 -I tests/firmware.py -k test_display`。用 Docker 导出时，在镜像名前加 `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out`。
 
 ### 修改引脚
 
