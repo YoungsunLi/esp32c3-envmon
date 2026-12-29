@@ -131,7 +131,10 @@ function showHeight(height) {
 }
 
 function showScreen(screen) {
-  for (const key of ['on', 'flip', 'invert']) $(key).setAttribute('aria-checked', screen[key]);
+  $('bgrRow').hidden = screen.bgr == null;
+  for (const key of ['on', 'flip', 'invert', 'bgr']) {
+    if (screen[key] != null) $(key).setAttribute('aria-checked', screen[key]);
+  }
   for (const key of ['brightness', 'night_brightness']) {
     const value = screen[key];
     $(key).value = value;
@@ -150,7 +153,8 @@ function bindScreen(saveSettings, loadSettings) {
   };
   [['on', t('屏幕已点亮', 'Screen on'), t('屏幕已熄灭', 'Screen off')],
    ['flip', t('已旋转 180°', 'Rotated 180°'), t('已转回来', 'Rotation reset')],
-   ['invert', t('已反转颜色', 'Colors inverted'), t('已恢复颜色', 'Colors restored')]].forEach(([k, onMsg, offMsg]) => {
+   ['invert', t('已反转颜色', 'Colors inverted'), t('已恢复颜色', 'Colors restored')],
+   ['bgr', t('已保存 BGR，重启后生效', 'BGR saved. Restart to apply.'), t('已保存 RGB，重启后生效', 'RGB saved. Restart to apply.')]].forEach(([k, onMsg, offMsg]) => {
     $(k).addEventListener('click', async () => {
       const on = $(k).getAttribute('aria-checked') !== 'true';
       const s = await saveSettings({ [k]: on }, on ? onMsg : offMsg);

@@ -92,7 +92,7 @@ I (1217) sensors: 27.92 C 61.6 %RH 1013 ppm
 
 ## 日常使用
 
-**屏幕**：首页显示时钟、CO₂ 和温湿度，系统页显示网络、版本、运行时间、空闲内存、历史天数和对时来源。方屏的时钟和日期在底栏，有网络提示时暂时隐藏。短按 BOOT 键翻页，长按 0.5 秒熄屏，再按点亮。网页「设置 → 屏幕」可切换屏幕语言（默认简体中文，独立于网页），也可控制亮屏、日夜亮度、180° 旋转和颜色反转（默认开启）。
+**屏幕**：首页显示时钟、CO₂ 和温湿度，系统页显示网络、版本、运行时间、空闲内存、历史天数和对时来源。方屏的时钟和日期在底栏，有网络提示时暂时隐藏。短按 BOOT 键翻页，长按 0.5 秒熄屏，再按点亮。网页「设置 → 屏幕」可切换屏幕语言（默认简体中文，独立于网页），也可控制亮屏、日夜亮度和 180° 旋转。黑白颠倒时切换「颜色反转」（默认开启）；仅红蓝颠倒时切换「交换红蓝（BGR）」并重启设备。
 
 ST7789 模拟器截图（示例数据）：
 
@@ -151,7 +151,7 @@ ST7789 模拟器截图（示例数据）：
 `GET /api/settings` 返回 CO₂ 模块设置、季节、时区和屏幕设置。`scd30`、`scd4x` 只返回当前使用的模块，未使用的为 `null`。SCD40/41 的设置在接入或修改时读取，查看网页不会中断测量。
 
 ```json
-{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","timezone":"UTC+08:00","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh","height":280}}
+{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","timezone":"UTC+08:00","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh","height":280,"bgr":false}}
 ```
 
 `POST /api/settings` 接受**扁平** JSON，例如 `{"brightness":60,"asc":true}`。一次写入多项设置时，即使请求失败，也可能已有部分生效，重试前请用 `GET /api/settings` 核对。字段均可选：
@@ -160,6 +160,7 @@ ST7789 模拟器截图（示例数据）：
 - `timezone`：使用 `GET /api/timezones` 列出的名称，例如 `{"timezone":"America/New_York"}` 或 `{"timezone":"UTC+05:45"}`。其他值返回 400。设置保存在设备 NVS 中。
 - `season`（`auto` / `summer` / `winter`）：设置温湿度舒适区。自动模式下 5–10 月按夏季，其他月份按冬季。
 - `height`（整数 `240` / `280` / `320`）：屏幕高度，宽度固定为 240 像素。
+- `bgr`（布尔）：`false` 为 RGB（默认），`true` 为 BGR。接口返回已保存的色序，重启后生效。
 - `language`（`zh` / `en`）：屏幕语言，例如 `{"language":"en"}` 切换为英文。
 - `on`、`flip`、`invert`（布尔），`brightness`、`night_brightness`（0–100），`night_from`、`night_to`（整点 0–23）：屏幕设置立即生效。夜间时段可跨午夜，起止相同则不启用。季节和屏幕设置存入设备 NVS。
 
@@ -225,7 +226,7 @@ docker run --rm --network none -v "$PWD:/project:ro" -w /project \
 - 传感器：用虚拟 I²C 固定样本核对 15 种组合的识别、读数和温湿度来源，另测热插拔、CRC 错误恢复、SCD30 校准指令和 SCD40/41 提前校准返回 409。
 - 时间与历史：核对时区保存、无效设置和夏令时切换，验证跨日重启后保留的分钟记录、聚合时跳过缺测值，以及写入第 51 天时淘汰最早一天。
 - 配网和 OTA：核对配网后关闭热点。将同一固件上传到另一分区，验证取得 IP 前复位会回滚、取得 IP 后复位保留新分区。
-- 屏幕：从 SPI 数据还原三种尺寸的可见区，检查 BOOT 翻页、配网提示和语言切换，核对方屏旋转时的行偏移和方向指令，以及重启后保留的设置。
+- 屏幕：从 SPI 数据还原三种尺寸的可见区，检查 BOOT 翻页、配网提示和语言切换，核对方屏旋转时的行偏移、方向指令和重启后生效的色序。
 
 设置 `ENVMON_SCREENSHOTS` 为已有的空目录，可导出三种尺寸的首页和系统页。默认尺寸为 `home.png` 和 `system.png`，其余文件名带 `-240` 或 `-320` 后缀。只测屏幕时执行 `python3 -I tests/firmware.py -k test_display`。用 Docker 导出时，在镜像名前加 `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out`。
 

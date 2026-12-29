@@ -92,7 +92,7 @@ Both sensor types support hot swapping. The log shows `nan` until the first vali
 
 ## Everyday use
 
-**Display.** The home page shows the time, CO₂, temperature and humidity. The system page shows network details, firmware version, uptime, free memory, days of history and the clock source. On square displays, network messages temporarily replace the time and date in the footer. Press BOOT briefly to switch pages. Hold for 0.5 seconds to turn the screen off and press again to wake it. In **Settings → Display**, select **English** to change the screen language. The display defaults to Simplified Chinese, independently of the browser. You can also turn the screen on or off, set day and night brightness, rotate it 180° and toggle color inversion (on by default).
+**Display.** The home page shows the time, CO₂, temperature and humidity. The system page shows network details, firmware version, uptime, free memory, days of history and the clock source. On square displays, network messages temporarily replace the time and date in the footer. Press BOOT briefly to switch pages. Hold for 0.5 seconds to turn the screen off and press again to wake it. In **Settings → Display**, select **English** to change the screen language. The display defaults to Simplified Chinese, independently of the browser. You can also turn the screen on or off, set day and night brightness and rotate the display 180°. If black and white are reversed, toggle **Invert colors** (on by default). If only red and blue are reversed, toggle **Swap red and blue (BGR)** and restart the device.
 
 ST7789 emulator screenshots with sample data:
 
@@ -151,7 +151,7 @@ Mobile web interface with sample data:
 `GET /api/settings` returns CO₂ sensor settings, season, time zone and display settings. Only the active module has a value under `scd30` or `scd4x`; the other is `null`. The device reads SCD40/41 settings when you connect the sensor or change its settings. Opening the page does not interrupt measurements.
 
 ```json
-{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","timezone":"UTC+08:00","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh","height":280}}
+{"scd30":null,"scd4x":{"model":"SCD41","asc":true,"altitude_m":0},"season":"auto","timezone":"UTC+08:00","screen":{"on":true,"brightness":70,"night_brightness":20,"night_from":22,"night_to":7,"flip":false,"invert":true,"language":"zh","height":280,"bgr":false}}
 ```
 
 `POST /api/settings` accepts a **flat** JSON object such as `{"brightness":60,"asc":true}`. If a request changes several settings and fails, some changes may already have taken effect. Check `GET /api/settings` before retrying. All fields are optional:
@@ -160,6 +160,7 @@ Mobile web interface with sample data:
 - `timezone` takes a name from `GET /api/timezones`, e.g. `{"timezone":"America/New_York"}` or `{"timezone":"UTC+05:45"}`. Other values return 400. The device saves this setting in NVS.
 - `season` (`auto` / `summer` / `winter`) selects the temperature and humidity comfort ranges. Auto uses summer from May through October and winter otherwise.
 - `height` (integer `240`, `280` or `320`) sets the display height. The width is fixed at 240 pixels.
+- `bgr` (boolean) selects RGB (`false`, default) or BGR (`true`). The API returns the saved color order, which takes effect on restart.
 - `language` (`zh` / `en`) selects the display language. For example, send `{"language":"en"}` to switch the screen to English.
 - `on`, `flip`, `invert` (booleans), `brightness`, `night_brightness` (0–100), `night_from`, `night_to` (whole hours, 0–23) take effect immediately. The night interval can span midnight. Set both hours to the same value to disable it. The device stores season and display settings in NVS.
 
@@ -225,7 +226,7 @@ The tests use loopback connections to the emulator. They do not flash a board.
 - **Sensors:** fixed samples on a virtual I²C bus verify detection, readings and the temperature and humidity source for all 15 combinations. Tests also cover hot swapping, CRC error recovery, the SCD30 calibration command and HTTP 409 for premature SCD40/41 calibration.
 - **Time and history:** tests cover time zone persistence, invalid settings and daylight saving transitions in both hemispheres. Minute records survive a restart across midnight. Aggregation skips missing readings. Writing day 51 evicts the oldest day.
 - **Wi-Fi and OTA:** the hotspot closes after setup. The tests upload the same firmware to the other slot. Resetting before the device gets an IP address rolls back; resetting afterwards keeps the new slot.
-- **Display:** tests reconstruct all three panel sizes from SPI data and check BOOT page switching, the setup prompt, language changes and settings persistence. They also verify the row offset and orientation command when rotating the square display.
+- **Display:** tests reconstruct all three panel sizes from SPI data and check BOOT page switching, the setup prompt, language changes and settings persistence. They also verify the row offset and orientation command when rotating the square display, and the color order after a restart.
 
 Set `ENVMON_SCREENSHOTS` to an existing empty directory to export both pages at all three sizes. The default size uses `home.png` and `system.png`; other filenames have a `-240` or `-320` suffix. To test the display alone, run `python3 -I tests/firmware.py -k test_display`. In Docker, add `-v "/path/to/output:/out" -e ENVMON_SCREENSHOTS=/out` before the image name to export screenshots.
 

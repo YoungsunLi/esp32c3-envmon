@@ -22,7 +22,7 @@
 #define LONG_PRESS 25 // 20 ms 一次采样，0.5 s
 #define H_RES 240
 #define BUF_LINES 40 // 双缓冲共 38 KB
-// 语言和屏高单独存，升级和回滚时都能读原长度的屏幕配置。
+// 新字段单独存，升级和回滚时都能读原长度的屏幕配置。
 #define SCREEN_BYTES offsetof(display_settings_t, english)
 
 static esp_lcd_panel_handle_t panel;
@@ -99,6 +99,17 @@ static void on_button(lv_timer_t *timer)
     held = 0;
 }
 
+static bool load_flag(const char *key)
+{
+    uint8_t value;
+    esp_err_t err = nvs_get_u8(nvs, key, &value);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return false;
+    }
+    ESP_ERROR_CHECK(err);
+    return value == 1;
+}
+
 void display_start(void)
 {
     ESP_ERROR_CHECK(nvs_open("envmon", NVS_READWRITE, &nvs));
@@ -108,14 +119,10 @@ void display_start(void)
         saved.night_brightness <= 100 && saved.night_from <= 23 && saved.night_to <= 23) {
         settings = saved;
     }
-    uint8_t english;
-    esp_err_t err = nvs_get_u8(nvs, "screen_en", &english);
-    if (err != ESP_ERR_NVS_NOT_FOUND) {
-        ESP_ERROR_CHECK(err);
-        settings.english = english == 1;
-    }
+    settings.english = load_flag("screen_en");
+    settings.bgr = load_flag("screen_bgr");
     uint16_t height;
-    err = nvs_get_u16(nvs, "screen_h", &height);
+    esp_err_t err = nvs_get_u16(nvs, "screen_h", &height);
     if (err != ESP_ERR_NVS_NOT_FOUND) {
         ESP_ERROR_CHECK(err);
         if (display_height_valid(height)) {
@@ -138,7 +145,8 @@ void display_start(void)
     esp_lcd_panel_io_spi_config_t io_cfg = {.cs_gpio_num = ENVMON_LCD_CS, .dc_gpio_num = ENVMON_LCD_DC, .pclk_hz = SPI_MASTER_FREQ_40M,
                                             .lcd_cmd_bits = 8, .lcd_param_bits = 8, .trans_queue_depth = 10};
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI2_HOST, &io_cfg, &io));
-    esp_lcd_panel_dev_config_t panel_cfg = {.reset_gpio_num = ENVMON_LCD_RST, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB, .bits_per_pixel = 16};
+    esp_lcd_panel_dev_config_t panel_cfg = {.reset_gpio_num = ENVMON_LCD_RST, .bits_per_pixel = 16,
+                                            .rgb_ele_order = settings.bgr ? LCD_RGB_ELEMENT_ORDER_BGR : LCD_RGB_ELEMENT_ORDER_RGB};
     ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(io, &panel_cfg, &panel));
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
@@ -178,6 +186,18 @@ static esp_err_t commit_if_ok(esp_err_t err)
     return err == ESP_OK ? nvs_commit(nvs) : err;
 }
 
+static esp_err_t save_flag(const char *key, bool *current, bool value)
+{
+    if (*current == value) {
+        return ESP_OK;
+    }
+    esp_err_t err = commit_if_ok(nvs_set_u8(nvs, key, value));
+    if (err == ESP_OK) {
+        *current = value;
+    }
+    return err;
+}
+
 esp_err_t display_set(display_settings_t s, bool set_power)
 {
     lvgl_port_lock(0);
@@ -194,11 +214,11 @@ esp_err_t display_set(display_settings_t s, bool set_power)
             apply_backlight();
         }
     }
-    if (err == ESP_OK && settings.english != s.english) {
-        err = commit_if_ok(nvs_set_u8(nvs, "screen_en", s.english));
-        if (err == ESP_OK) {
-            settings.english = s.english;
-        }
+    if (err == ESP_OK) {
+        err = save_flag("screen_en", &settings.english, s.english);
+    }
+    if (err == ESP_OK) {
+        err = save_flag("screen_bgr", &settings.bgr, s.bgr);
     }
     if (err == ESP_OK && settings.height != s.height) {
         err = commit_if_ok(nvs_set_u16(nvs, "screen_h", s.height));

@@ -258,6 +258,24 @@ class FirmwareTest(unittest.TestCase):
             self.assertEqual(screen.capture(), home)
             self.assertEqual(screen.madctl & 0xe0, 0xc0)
 
+    def test_display_color_order(self):
+        with self.display({}) as (screen, _):
+            # 模拟器不交换颜色，检查 MADCTL 的 BGR 位和旋转位。
+            self.assertFalse(self.api("settings")["screen"]["bgr"])
+            self.assertEqual(screen.madctl & 0x08, 0)
+            self.api("settings", '{"bgr":1}', status=400)
+            self.api("settings", '{"bgr":true,"flip":true}')
+            screen.capture()
+            self.assertEqual(screen.madctl & 0xc8, 0xc0)
+            self.reset_display(screen)
+            self.assertTrue(self.api("settings")["screen"]["bgr"])
+            self.assertEqual(screen.madctl & 0xc8, 0xc8)
+            self.api("settings", '{"height":240,"flip":false,"bgr":false}')
+            screen.capture(240, 0)
+            self.assertEqual(screen.madctl & 0xc8, 0x08)
+            self.reset_display(screen, 240, 0)
+            self.assertEqual(screen.madctl & 0xc8, 0)
+
     def test_display_language(self):
         with self.display({}) as (screen, home):
             self.assertEqual(self.api("settings")["screen"]["language"], "zh")
