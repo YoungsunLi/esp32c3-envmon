@@ -53,7 +53,7 @@ If you connect multiple temperature and humidity sensors, give each a unique add
 
 The display uses RGB565 and shows the middle 280 rows of the ST7789's 240×320 frame buffer (row offset 20). BLK drives the backlight with active-high 5 kHz PWM.
 
-With the default wiring, the 80 MHz SPI clock, data and chip select signals use the IO MUX.
+With the default wiring, the 40 MHz SPI clock, data and chip select signals use the IO MUX.
 
 ## Quick start
 
