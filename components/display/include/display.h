@@ -7,12 +7,12 @@
 #include "esp_err.h"
 
 typedef struct {
-    bool on;                      // 熄屏时背光和面板输出都关，页面照常刷新
+    bool on;                      // 熄屏时页面照常刷新，背光能否关闭取决于 BLK 接线
     uint8_t brightness;           // 0~100
     uint8_t night_brightness;     // 0~100
     uint8_t night_from, night_to; // 夜间时段的整点，from 到 to 不含 to，可跨午夜；相同表示不启用
     bool flip;                    // 转 180°，屏幕倒着装时用
-    bool invert;                  // INVON，IPS 模组要开
+    bool invert;
     bool english;
     uint16_t height;
     bool bgr; // 面板初始化时读取，重启后生效

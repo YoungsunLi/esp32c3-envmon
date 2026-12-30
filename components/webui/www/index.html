@@ -286,10 +286,11 @@
       </div>
       <div class="row">
         <div class="main"><b id="on-label" data-en="Screen on">点亮</b><div class="ctl"><button class="switch" role="switch" aria-checked="true" id="on" aria-labelledby="on-label"></button></div></div>
-        <p class="desc" data-en="Turning off the display also turns off the backlight. You can still change settings.">关掉后背光和面板输出都停，其他设置照常可改。</p>
+        <p class="desc" data-en="Turning the display off hides the image. Without a BLK connection, the backlight may stay on.">熄屏后不再显示画面。未接 BLK 时，背光可能仍亮着。</p>
       </div>
       <div class="row">
         <div class="main"><b id="brightness-label" data-en="Day brightness">亮度</b><div class="ctl"><input type="range" id="brightness" min="5" max="100" step="5" aria-labelledby="brightness-label"><span class="unit-in num pct" id="brightnessv"></span></div></div>
+        <p class="desc" data-en="Day and night brightness controls require a connected backlight control pin (BLK).">日夜亮度调节都需要连接背光控制脚（BLK）。</p>
       </div>
       <div class="row">
         <div class="main"><b id="night-label" data-en="Night brightness">夜间亮度</b><div class="ctl"><input type="range" id="night_brightness" min="0" max="100" step="5" aria-labelledby="night-label"><span class="unit-in num pct" id="night_brightnessv"></span></div></div>
@@ -301,7 +302,7 @@
       </div>
       <div class="row">
         <div class="main"><b id="invert-label" data-en="Invert colors">颜色反转</b><div class="ctl"><button class="switch" role="switch" aria-checked="true" id="invert" aria-labelledby="invert-label"></button></div></div>
-        <p class="desc" data-en="Usually on for IPS panels. Toggle if black appears white.">IPS 屏通常要开；黑底发白就是反了。</p>
+        <p class="desc" data-en="Toggle if the black background appears white.">如果黑色背景显示为白色，切换此项。</p>
       </div>
       <div class="row" id="bgrRow" hidden>
         <div class="main"><b id="bgr-label" data-en="Swap red and blue (BGR)">交换红蓝（BGR）</b><div class="ctl"><button class="switch" role="switch" aria-checked="false" id="bgr" aria-labelledby="bgr-label"></button></div></div>
