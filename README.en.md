@@ -1,4 +1,4 @@
-# esp32c3-envmon
+# ESP32-C3 CO2, temperature and humidity monitor
 
 [简体中文](README.md) · English
 
@@ -9,9 +9,17 @@
 [![CI](https://github.com/YoungsunLi/esp32c3-envmon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/YoungsunLi/esp32c3-envmon/actions/workflows/ci.yml)
 [![Latest firmware](https://img.shields.io/github/v/release/YoungsunLi/esp32c3-envmon?label=firmware)](https://github.com/YoungsunLi/esp32c3-envmon/releases/latest)
 
-An ESP32-C3 monitor for CO₂, temperature and relative humidity. No cloud service required. **The display is optional.** With just the board and sensors, you can view readings in the built-in web interface or [Home Assistant](#home-assistant). The web interface also lets you view trends, calibrate sensors, set up Wi-Fi and update the firmware.
+![A breadboard monitor displaying CO₂, temperature and humidity. From left to right: SHT41, SCD30, ST7789 and an ESP32-C3 development board.](docs/breadboard.jpg)
 
-## Supported sensors
+esp32c3-envmon is open-source firmware for monitoring carbon dioxide (CO₂), temperature and relative humidity on an ESP32-C3. No cloud service required. **The display is optional.** With just the board and sensors, you can view readings in the built-in web interface or [Home Assistant](#home-assistant). The web interface also lets you view trends, calibrate sensors, set up Wi-Fi and update the firmware.
+
+## Hardware compatibility matrix
+
+### ESP32-C3 boards and modules
+
+The default firmware supports boards and modules with **ESP32-C3 chip revision v0.3 or later and at least 4 MB of flash**. Use the [wiring diagram](#hardware-and-wiring) or [board.yaml](board.yaml) to check that the required GPIOs are exposed and don't conflict with onboard peripherals. The firmware drives the display pins even when no display is connected.
+
+### Supported sensors
 
 **One firmware image supports 15 combinations**: six standalone modules and the nine pairs below. Each SHT family counts as one option. The firmware detects replacement sensors automatically, so there's no need to reflash.
 
@@ -24,13 +32,22 @@ An ESP32-C3 monitor for CO₂, temperature and relative humidity. No cloud servi
 - **SHT4x**: SHT40, SHT41, SHT43 and SHT45.
 - **SHT3x-DIS**: digital I²C versions of SHT30, SHT31, SHT33 and SHT35. The analog SHT3x-ARP is not supported.
 
-The CO₂ module can also measure temperature and humidity, but self-heating can affect the readings. The firmware prefers a separate temperature and humidity sensor when available. **Settings** shows which sensor is in use. For SHT sensors it shows the family name only.
+The SCD30, SCD40 and SCD41 carbon dioxide sensors also measure temperature and humidity, but self-heating can affect the readings. The firmware prefers a separate temperature and humidity sensor when available. **Settings** shows which sensor is in use. For SHT sensors it shows the family name only.
 
-![A breadboard monitor displaying CO₂, temperature and humidity. From left to right: SHT41, SCD30, ST7789 and an ESP32-C3 development board.](docs/breadboard.jpg)
+### Display (optional)
+
+Choose an ST7789 panel that supports **40 MHz 4-wire SPI writes**. Check which rows of its 240×320 display RAM are visible. The firmware uses RGB565. Select the panel size under **Settings → Display → Resolution** without restarting. The photo at the top shows a 1.69-inch 240×280 IPS display with rounded corners.
+
+| Resolution | Visible area | Row offset (normal / rotated 180°) |
+|---|---|---|
+| 240×240 | First 240 rows | 0 / 80 |
+| **240×280 (default)** | Middle 280 rows | 20 / 20 |
+| 240×320 | All 320 rows | 0 / 0 |
+
+- **No BLK:** leave GPIO1 unconnected. The display works, but day and night brightness controls have no effect. The backlight may stay on when the display is off.
+- **No CS:** the module must be permanently selected. Leave GPIO10 unconnected and do not share this SPI bus with other devices.
 
 ## Hardware and wiring
-
-The default firmware requires an ESP32-C3 (chip revision v0.3 or later) with at least 4 MB of flash. Before choosing a board or designing a PCB, check the pins under `signals` in [board.yaml](board.yaml). For example, `io3` means GPIO3.
 
 **The sensors and display both have pins labeled SCL and SDA. Do not wire them together.** The diagram uses GPIO numbers, not physical header positions. Orange dots mark strapping pins. Module power and ground wires are omitted.
 
@@ -38,7 +55,7 @@ The default firmware requires an ESP32-C3 (chip revision v0.3 or later) with at 
 
 1. Disconnect power before wiring. Connect all grounds together and power each module according to its specifications. The bare SHT4x chip takes at most 3.6 V.
 2. **Sensors (I²C):** connect SCL to GPIO3 and SDA to GPIO4. Both sensors share these two lines. The bus runs at 100 kHz with 3.3 V logic. Check the pull-ups on each module: do not pull the bus up to 5 V.
-3. **Display (optional, SPI):** on an ST7789, connect SCL (SCK or SCLK) to GPIO6 and SDA (DIN or MOSI) to GPIO7. Connect CS, DC (A0), RES (RST) and BLK (BL) to GPIO10, 5, 2 and 1 respectively. GPIO2 is a strapping pin and needs a pull-up on the board. The photo shows a 1.69-inch IPS display with rounded corners.
+3. **Display (optional, SPI):** connect SCL (SCK or SCLK) to GPIO6, SDA (DIN or MOSI) to GPIO7, DC (A0) to GPIO5 and RES (RST) to GPIO2. GPIO2 is a strapping pin and needs a pull-up on the board. If present, connect CS to GPIO10 and the BLK (BL) backlight control input to GPIO1 (active-high 5 kHz PWM). The default clock, data and chip select signals use the IO MUX.
 4. **Button:** if your board has a BOOT button on GPIO9, use it. Otherwise wire a push button between GPIO9 and GND. The firmware enables the internal pull-up. Holding the button at reset enters download mode.
 
 | Module | I²C address | Notes |
@@ -50,12 +67,6 @@ The default firmware requires an ESP32-C3 (chip revision v0.3 or later) with at 
 | HDC1080 | `0x40` | Fixed address. |
 
 If you connect multiple temperature and humidity sensors, give each a unique address. The firmware probes `0x44`, `0x45`, `0x46` and `0x40` in that order. It uses the first sensor it identifies until a read fails.
-
-One firmware image supports **240×240, 240×280 (default) and 240×320**. Choose your panel size under **Settings → Display → Resolution** in the web interface. No restart is needed. The 240×240 panel must use the first 240 rows of display RAM (row offset 80 when rotated 180°), and the 240×280 panel must use the middle 280 rows.
-
-The display uses RGB565. BLK drives the backlight with active-high 5 kHz PWM.
-
-With the default wiring, the 40 MHz SPI clock, data and chip select signals use the IO MUX. If the module has no CS pin and is permanently selected, leave GPIO10 unconnected and do not share this SPI bus with other devices.
 
 ## Quick start
 
